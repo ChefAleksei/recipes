@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#b5472b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Рецепты">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Семейная книга рецептов</title>
+<style>
+:root{--bg:#faf5ec;--card:#fffdf8;--ink:#2f2a24;--muted:#7a6f62;--accent:#b5472b;--accent2:#e9d8bf;--line:#e6dac7}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Georgia,"Times New Roman",serif;padding-bottom:env(safe-area-inset-bottom)}
+button,input,select,textarea{font:inherit;color:inherit}
+header{padding:calc(22px + env(safe-area-inset-top)) 20px 10px;text-align:center;position:relative}
+header h1{margin:0;font-size:clamp(24px,5vw,38px);color:var(--accent)}
+header p{margin:4px 0 0;color:var(--muted);font-style:italic}
+#logout{position:absolute;right:12px;top:calc(10px + env(safe-area-inset-top));font-size:13px;padding:5px 10px}
+main{max-width:1000px;margin:0 auto;padding:0 16px 60px}
+.bar{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}
+.bar input[type=search]{flex:1 1 200px}
+input[type=text],input[type=email],input[type=password],input[type=search],select,textarea{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#fff;font-size:16px}
+textarea{min-height:110px;resize:vertical}
+.bar select{width:auto;flex:0 0 auto}
+.btn{border:1px solid var(--line);background:#fff;border-radius:10px;padding:9px 16px;cursor:pointer}
+.btn:hover{background:var(--accent2)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.danger{color:#a02020}
+.btn:disabled{opacity:.5}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:14px}
+@media(min-width:600px){.grid{grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;cursor:pointer;display:flex;flex-direction:column}
+.card .ph{aspect-ratio:4/3;background:var(--accent2);display:flex;align-items:center;justify-content:center;font-size:44px;overflow:hidden}
+.card .ph img{width:100%;height:100%;object-fit:cover}
+.card .tx{padding:10px 12px}
+.card h3{margin:0 0 4px;font-size:17px}
+.meta{color:var(--muted);font-size:14px}
+.tag{display:inline-block;background:var(--accent2);border-radius:999px;padding:1px 10px;font-size:13px;margin:0 6px 4px 0}
+.empty{text-align:center;color:var(--muted);padding:50px 10px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;margin-top:10px}
+.panel h2{margin-top:0;color:var(--accent)}
+.row3{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px}
+@media(max-width:600px){.row3{grid-template-columns:1fr}}
+label{display:block;font-size:14px;color:var(--muted);margin:12px 0 4px}
+.gallery{display:flex;gap:10px;overflow-x:auto;padding-bottom:6px;margin:10px 0}
+.gallery img{height:220px;border-radius:12px;flex:0 0 auto}
+.thumbs{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.thumb{position:relative}
+.thumb img{width:92px;height:92px;object-fit:cover;border-radius:10px;border:1px solid var(--line)}
+.thumb button{position:absolute;top:-6px;right:-6px;width:26px;height:26px;border-radius:50%;border:none;background:#a02020;color:#fff}
+.pre{white-space:pre-wrap}
+ol.steps{padding-left:22px}ol.steps li{margin-bottom:8px}
+ul.ing{padding-left:0;list-style:none}ul.ing li{padding:6px 0;border-bottom:1px dashed var(--line)}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
+.note{background:#fff3d6;border:1px solid #ecd9a0;border-radius:10px;padding:8px 12px;font-size:14px;margin:10px 0}
+.err{color:#a02020;font-size:14px;margin-top:8px}
+.fav{background:none;border:none;font-size:26px;cursor:pointer;color:#c9a227}
+.login{max-width:380px;margin:30px auto}
+dialog{border:none;border-radius:14px;padding:20px;max-width:420px;box-shadow:0 10px 40px rgba(0,0,0,.3)}
+dialog::backdrop{background:rgba(0,0,0,.45)}
+#lightbox{max-width:95vw;padding:8px;background:#000}
+#lightbox img{max-width:90vw;max-height:85vh;display:block}
+.toast{position:fixed;bottom:calc(20px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 18px;border-radius:10px;z-index:9;max-width:90vw}
+</style>
+</head>
+<body>
+<header>
+  <h1>🍲 Семейная книга рецептов</h1>
+  <p>Рецепты, которые хочется передавать из поколения в поколение</p>
+  <button class="btn" id="logout" hidden>Выйти</button>
+</header>
+<main id="app"></main>
+<dialog id="confirm"><p id="confirmText"></p><div class="actions"><button class="btn danger" id="confirmYes">Да, удалить</button><button class="btn" id="confirmNo">Отмена</button></div></dialog>
+<dialog id="lightbox"><img alt=""></dialog>
+
+<script type="module">
+import {firebaseConfig} from "./firebase-config.js";
+
+const V="10.12.2",B="https://www.gstatic.com/firebasejs/"+V+"/";
+const CATEGORIES=["Первые блюда","Вторые блюда","Салаты","Закуски","Выпечка","Десерты","Напитки","Заготовки","Другое"];
+const EMOJI={"Первые блюда":"🍜","Вторые блюда":"🍛","Салаты":"🥗","Закуски":"🧀","Выпечка":"🥧","Десерты":"🍰","Напитки":"🫖","Заготовки":"🥒","Другое":"🍽️"};
+const MAX_PHOTOS=5, MAX_BYTES=850000;
+const app=document.getElementById("app");
+let recipes=[],view={name:"list"},filter={q:"",cat:"",fav:false};
+let fb=null,user=null,loaded=false,unsub=null;
+
+function h(tag,attrs,...kids){
+  const e=document.createElement(tag);
+  for(const k in(attrs||{})){
+    const v=attrs[k];
+    if(k==="class")e.className=v;
+    else if(k.startsWith("on"))e.addEventListener(k.slice(2),v);
+    else if(v===true)e.setAttribute(k,"");
+    else if(v!==false&&v!=null)e.setAttribute(k,v);
+  }
+  for(const c of kids.flat()){if(c==null||c===false)continue;e.append(c.nodeType?c:document.createTextNode(String(c)))}
+  return e;
+}
+function toast(t){const d=h("div",{class:"toast"},t);document.body.append(d);setTimeout(()=>d.remove(),3000)}
+function confirmDlg(text){
+  return new Promise(res=>{
+    const d=document.getElementById("confirm");
+    document.getElementById("confirmText").textContent=text;
+    const done=v=>{d.close();res(v)};
+    document.getElementById("confirmYes").onclick=()=>done(true);
+    document.getElementById("confirmNo").onclick=()=>done(false);
+    d.showModal();
+  });
+}
+function lightbox(src){const d=document.getElementById("lightbox");d.querySelector("img").src=src;d.onclick=()=>d.close();d.showModal()}
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const photoUrl=p=>p.data;
+
+/* ---------- images (stored inside the recipe, so no paid Storage is needed) ---------- */
+function loadImg(file){
+  return new Promise((res,rej)=>{
+    const u=URL.createObjectURL(file),im=new Image();
+    im.onload=()=>{URL.revokeObjectURL(u);res(im)};
+    im.onerror=()=>{URL.revokeObjectURL(u);rej(new Error("bad image"))};
+    im.src=u;
+  });
+}
+async function shrink(file,max,q){
+  const im=await loadImg(file);
+  const s=Math.min(1,max/Math.max(im.width,im.height));
+  const c=document.createElement("canvas");
+  c.width=Math.round(im.width*s);c.height=Math.round(im.height*s);
+  c.getContext("2d").drawImage(im,0,0,c.width,c.height);
+  return c.toDataURL("image/jpeg",q);
+}
+const photosSize=r=>(r.photos||[]).reduce((n,p)=>n+p.data.length,0);
+
+/* ---------- firebase ---------- */
+async function startFirebase(){
+  if(!firebaseConfig||!firebaseConfig.apiKey||firebaseConfig.apiKey.startsWith("ВСТАВЬТЕ")||firebaseConfig.apiKey.startsWith("PASTE")){
+    app.replaceChildren(h("div",{class:"panel"},h("h2",null,"Нужна настройка"),
+      h("p",null,"Файл firebase-config.js ещё не заполнен. Откройте инструкцию README.md (шаг 2) и вставьте туда настройки вашего проекта Firebase.")));
+    return;
+  }
+  const [A,Au,F]=await Promise.all([import(B+"firebase-app.js"),import(B+"firebase-auth.js"),import(B+"firebase-firestore.js")]);
+  const fapp=A.initializeApp(firebaseConfig);
+  const auth=Au.getAuth(fapp);
+  const db=F.initializeFirestore(fapp,{localCache:F.persistentLocalCache({tabManager:F.persistentMultipleTabManager()})});
+  fb={A,Au,F,auth,db};
+  document.getElementById("logout").onclick=()=>Au.signOut(auth);
+  Au.onAuthStateChanged(auth,u=>{
+    user=u;
+    document.getElementById("logout").hidden=!u;
+    if(unsub){unsub();unsub=null}
+    recipes=[];loaded=false;view={name:"list"};
+    if(!u){renderLogin();return}
+    render();
+    unsub=F.onSnapshot(F.collection(db,"recipes"),snap=>{
+      recipes=snap.docs.map(d=>Object.assign({id:d.id},d.data()));
+      loaded=true;
+      if(view.name==="list")render();
+      else if(view.name==="detail"){recipes.some(x=>x.id===view.id)?render():go({name:"list"})}
+    },err=>{
+      loaded=true;
+      app.replaceChildren(h("div",{class:"panel"},h("h2",null,"Нет доступа"),
+        h("p",null,"Этот аккаунт не допущен к семейной книге рецептов. Попросите владельца добавить вас (см. README, шаг 4)."),
+        h("p",{class:"meta"},String(err.code||err))));
+    });
+  });
+}
+function saveRecipe(r){
+  r.updatedAt=Date.now();
+  const i=recipes.findIndex(x=>x.id===r.id);
+  if(i>=0)recipes[i]=r;else recipes.push(r);
+  const body=Object.assign({},r);delete body.id;
+  fb.F.setDoc(fb.F.doc(fb.db,"recipes",r.id),body).catch(e=>toast("Не удалось сохранить: "+(e.code||e.message)));
+}
+function removeRecipe(r){
+  recipes=recipes.filter(x=>x.id!==r.id);
+  fb.F.deleteDoc(fb.F.doc(fb.db,"recipes",r.id)).catch(e=>toast("Не удалось удалить: "+(e.code||e.message)));
+}
+
+/* ---------- views ---------- */
+function renderLogin(){
+  app.replaceChildren();
+  const email=h("input",{type:"email",autocomplete:"username",placeholder:"Электронная почта"});
+  const pass=h("input",{type:"password",autocomplete:"current-password",placeholder:"Пароль"});
+  const err=h("div",{class:"err"});
+  const btn=h("button",{class:"btn primary",type:"submit"},"Войти");
+  const form=h("form",{class:"panel login",onsubmit:async e=>{
+    e.preventDefault();err.textContent="";btn.disabled=true;
+    try{await fb.Au.signInWithEmailAndPassword(fb.auth,email.value.trim(),pass.value)}
+    catch(ex){
+      const m={"auth/invalid-credential":"Неверная почта или пароль","auth/invalid-email":"Неверный адрес почты","auth/too-many-requests":"Слишком много попыток, попробуйте позже","auth/network-request-failed":"Нет подключения к интернету"};
+      err.textContent=m[ex.code]||("Не удалось войти: "+(ex.code||ex.message));
+    }
+    btn.disabled=false;
+  }},h("h2",null,"Вход для семьи"),h("label",null,"Почта"),email,h("label",null,"Пароль"),pass,h("div",{class:"actions"},btn),err);
+  app.append(form);
+}
+function render(){
+  if(!user)return;
+  app.replaceChildren();
+  if(view.name==="list")renderList();
+  else if(view.name==="detail")renderDetail();
+  else renderForm();
+}
+function go(v){view=v;render();window.scrollTo(0,0)}
+
+function renderList(){
+  app.append(h("div",{class:"bar"},
+    h("input",{type:"search",placeholder:"🔍 Поиск по названию, ингредиентам, автору…",value:filter.q,oninput:e=>{filter.q=e.target.value;drawCards()}}),
+    h("select",{onchange:e=>{filter.cat=e.target.value;drawCards()}},h("option",{value:""},"Все категории"),CATEGORIES.map(c=>h("option",{value:c,selected:filter.cat===c},c))),
+    h("button",{class:"btn",onclick:()=>{filter.fav=!filter.fav;render()}},filter.fav?"★ Избранное":"☆ Избранное"),
+    h("button",{class:"btn primary",onclick:()=>go({name:"form",id:null})},"＋ Добавить рецепт")));
+  app.append(h("div",{id:"cards"}));
+  drawCards();
+}
+function drawCards(){
+  const box=document.getElementById("cards");if(!box)return;
+  box.replaceChildren();
+  if(!loaded){box.append(h("div",{class:"empty"},"Загрузка…"));return}
+  const q=filter.q.trim().toLowerCase();
+  const list=recipes.filter(r=>{
+    if(filter.cat&&r.category!==filter.cat)return false;
+    if(filter.fav&&!r.fav)return false;
+    return !q||[r.title,r.ingredients,r.author,r.notes,r.steps].join(" ").toLowerCase().includes(q);
+  }).sort((a,b)=>(a.title||"").localeCompare(b.title||"","ru"));
+  if(!list.length){box.append(h("div",{class:"empty"},recipes.length?"Ничего не найдено.":"В книге пока нет рецептов. Добавьте первый — например, бабушкин борщ! 🍲"));return}
+  const g=h("div",{class:"grid"});
+  list.forEach(r=>{
+    const p=(r.photos||[])[0];
+    g.append(h("div",{class:"card",onclick:()=>go({name:"detail",id:r.id})},
+      h("div",{class:"ph"},p?h("img",{src:photoUrl(p),alt:r.title||"",loading:"lazy"}):(EMOJI[r.category]||"🍽️")),
+      h("div",{class:"tx"},h("h3",null,(r.fav?"★ ":"")+(r.title||"Без названия")),
+        h("div",null,r.category?h("span",{class:"tag"},r.category):null,r.time?h("span",{class:"meta"},"⏱ "+r.time):null),
+        r.author?h("div",{class:"meta"},"Рецепт от: "+r.author):null)));
+  });
+  box.append(g);
+}
+function renderDetail(){
+  const r=recipes.find(x=>x.id===view.id);
+  if(!r){go({name:"list"});return}
+  const lines=s=>(s||"").split("\n").map(x=>x.trim()).filter(Boolean);
+  app.append(h("button",{class:"btn",onclick:()=>go({name:"list"})},"← Ко всем рецептам"));
+  const p=h("div",{class:"panel"});
+  p.append(h("div",{style:"display:flex;justify-content:space-between;align-items:start;gap:10px"},
+    h("h2",{style:"margin-bottom:4px"},r.title||"Без названия"),
+    h("button",{class:"fav",title:"В избранное",onclick:()=>{r.fav=!r.fav;saveRecipe(r);render()}},r.fav?"★":"☆")));
+  p.append(h("div",{class:"meta"},r.category?h("span",{class:"tag"},r.category):null,r.time?h("span",{class:"tag"},"⏱ "+r.time):null,r.servings?h("span",{class:"tag"},"🍽 Порций: "+r.servings):null));
+  if(r.author)p.append(h("div",{class:"meta"},"Рецепт от: "+r.author));
+  if((r.photos||[]).length)p.append(h("div",{class:"gallery"},r.photos.map(ph=>h("img",{src:photoUrl(ph),alt:r.title||"",onclick:()=>lightbox(photoUrl(ph))}))));
+  if(lines(r.ingredients).length)p.append(h("h3",null,"Ингредиенты"),h("ul",{class:"ing"},lines(r.ingredients).map(l=>h("li",null,l))));
+  if(lines(r.steps).length)p.append(h("h3",null,"Приготовление"),h("ol",{class:"steps"},lines(r.steps).map(l=>h("li",null,l.replace(/^\d+[.)]\s*/,"")))));
+  if(r.notes)p.append(h("h3",null,"Заметки и семейные секреты"),h("div",{class:"pre"},r.notes));
+  p.append(h("div",{class:"actions"},
+    h("button",{class:"btn primary",onclick:()=>go({name:"form",id:r.id})},"✏️ Редактировать"),
+    h("button",{class:"btn",onclick:async()=>{
+      const txt=[r.title,"",r.ingredients?"Ингредиенты:\n"+r.ingredients:"",r.steps?"\nПриготовление:\n"+r.steps:"",r.notes?"\nЗаметки:\n"+r.notes:""].join("\n").trim();
+      try{await navigator.clipboard.writeText(txt);toast("Рецепт скопирован")}catch(e){toast("Не удалось скопировать")}
+    }},"📋 Копировать текст"),
+    h("button",{class:"btn danger",onclick:async()=>{
+      if(await confirmDlg("Удалить рецепт «"+(r.title||"Без названия")+"»? Это действие нельзя отменить.")){removeRecipe(r);toast("Рецепт удалён");go({name:"list"})}
+    }},"🗑 Удалить")));
+  app.append(p);
+}
+function renderForm(){
+  const old=view.id?recipes.find(x=>x.id===view.id):null;
+  const r=old?JSON.parse(JSON.stringify(old)):{id:uid(),title:"",category:"Вторые блюда",author:"",time:"",servings:"",ingredients:"",steps:"",notes:"",photos:[],fav:false};
+  r.photos=r.photos||[];
+  const inp=(k,ph)=>h("input",{type:"text",value:r[k]||"",placeholder:ph||"",oninput:e=>{r[k]=e.target.value}});
+  const ta=(k,ph,rows)=>h("textarea",{placeholder:ph,rows:rows||6,oninput:e=>{r[k]=e.target.value}},r[k]||"");
+  const thumbs=h("div",{class:"thumbs"});
+  const drawThumbs=()=>{thumbs.replaceChildren();r.photos.forEach((ph,i)=>thumbs.append(h("div",{class:"thumb"},h("img",{src:photoUrl(ph),alt:""}),h("button",{type:"button",title:"Убрать фото",onclick:()=>{r.photos.splice(i,1);drawThumbs()}},"×"))))};
+  drawThumbs();
+  const status=h("div",{class:"meta"});
+  const fileIn=h("input",{type:"file",accept:"image/*",multiple:true,style:"display:none",onchange:async e=>{
+    const files=[...e.target.files];e.target.value="";
+    for(let i=0;i<files.length;i++){
+      if(r.photos.length>=MAX_PHOTOS){toast("Не больше "+MAX_PHOTOS+" фото на рецепт");break}
+      status.textContent="Обработка фото "+(i+1)+" из "+files.length+"…";
+      try{
+        let data=await shrink(files[i],1000,.72);
+        if(photosSize(r)+data.length>MAX_BYTES)data=await shrink(files[i],700,.6);
+        if(photosSize(r)+data.length>MAX_BYTES){toast("Слишком много фото в одном рецепте");continue}
+        r.photos.push({data});drawThumbs();
+      }catch(err){toast("Не удалось обработать «"+files[i].name+"»")}
+    }
+    status.textContent="";
+  }});
+  const titleIn=inp("title","Например: Бабушкин борщ");
+  const stepsTa=ta("steps","Каждый шаг с новой строки",8);
+  const txtIn=h("input",{type:"file",accept:".txt,.md,text/plain",style:"display:none",onchange:async e=>{
+    const f=e.target.files[0];e.target.value="";if(!f)return;
+    const text=await f.text();
+    r.steps=(r.steps?r.steps+"\n":"")+text.trim();stepsTa.value=r.steps;
+    if(!r.title){r.title=f.name.replace(/\.[^.]+$/,"");titleIn.value=r.title}
+    toast("Текст из файла добавлен в «Приготовление»");
+  }});
+  const saveBtn=h("button",{class:"btn primary",type:"button",onclick:()=>{
+    if(!r.title.trim()){toast("Укажите название рецепта");titleIn.focus();return}
+    saveRecipe(r);toast("Рецепт сохранён");go({name:"detail",id:r.id});
+  }},"💾 Сохранить");
+  app.append(h("div",{class:"panel"},
+    h("h2",null,old?"Редактирование рецепта":"Новый рецепт"),
+    h("label",null,"Название *"),titleIn,
+    h("div",{class:"row3"},
+      h("div",null,h("label",null,"Категория"),h("select",{onchange:e=>{r.category=e.target.value}},CATEGORIES.map(c=>h("option",{value:c,selected:r.category===c},c)))),
+      h("div",null,h("label",null,"Время"),inp("time","1 ч 30 мин")),
+      h("div",null,h("label",null,"Порций"),inp("servings","6"))),
+    h("label",null,"Чей рецепт? (бабушка, мама, тётя Лена…)"),inp("author","Бабушка Нина"),
+    h("label",null,"Ингредиенты (каждый с новой строки)"),ta("ingredients","Свёкла — 2 шт.\nКартофель — 4 шт.\n…",7),
+    h("label",null,"Приготовление"),stepsTa,
+    h("div",{class:"actions",style:"margin-top:6px"},h("button",{class:"btn",type:"button",onclick:()=>txtIn.click()},"📄 Загрузить текст из файла (.txt)"),txtIn),
+    h("label",null,"Заметки и семейные секреты"),ta("notes","Что добавляла бабушка, как подавать, на какой праздник готовили…",3),
+    h("label",null,"Фотографии (до "+MAX_PHOTOS+")"),
+    h("div",{class:"actions",style:"margin-top:0"},h("button",{class:"btn",type:"button",onclick:()=>fileIn.click()},"📷 Добавить фото"),fileIn),
+    status,thumbs,
+    h("div",{class:"actions"},saveBtn,h("button",{class:"btn",type:"button",onclick:()=>go(old?{name:"detail",id:old.id}:{name:"list"})},"Отмена"))));
+}
+
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
+startFirebase().catch(e=>{app.replaceChildren(h("div",{class:"panel"},h("h2",null,"Ошибка запуска"),h("p",null,"Не удалось загрузить приложение. Проверьте интернет и обновите страницу."),h("p",{class:"meta"},String(e&&e.message||e))))});
+</script>
+</body>
+</html>
