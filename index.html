@@ -80,7 +80,7 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 <script type="module">
 import {firebaseConfig} from "./firebase-config.js";
 
-const V="10.12.2",B="https://www.gstatic.com/firebasejs/"+V+"/";
+const V="12.17.0",B="https://www.gstatic.com/firebasejs/"+V+"/";
 const CATEGORIES=["Первые блюда","Вторые блюда","Салаты","Закуски","Выпечка","Десерты","Напитки","Заготовки","Другое"];
 const EMOJI={"Первые блюда":"🍜","Вторые блюда":"🍛","Салаты":"🥗","Закуски":"🧀","Выпечка":"🥧","Десерты":"🍰","Напитки":"🫖","Заготовки":"🥒","Другое":"🍽️"};
 const MAX_PHOTOS=5, MAX_BYTES=850000;
@@ -145,7 +145,7 @@ async function startFirebase(){
   const fapp=A.initializeApp(firebaseConfig);
   const auth=Au.getAuth(fapp);
   const db=F.initializeFirestore(fapp,{localCache:F.persistentLocalCache({tabManager:F.persistentMultipleTabManager()})});
-  fb={A,Au,F,auth,db};
+  fb={A,Au,F,auth,db,fapp};
   document.getElementById("logout").onclick=()=>Au.signOut(auth);
   Au.onAuthStateChanged(auth,u=>{
     user=u;
@@ -207,11 +207,13 @@ function render(){
 function go(v){view=v;render();window.scrollTo(0,0)}
 
 function renderList(){
-  app.append(h("div",{class:"bar"},
+  const scanIn=h("input",{type:"file",accept:"image/*",multiple:true,style:"display:none",onchange:e=>{const fs=[...e.target.files];e.target.value="";if(fs.length)scanPhotos(fs)}});
+  app.append(h("div",{class:"bar"},scanIn,
     h("input",{type:"search",placeholder:"🔍 Поиск по названию, ингредиентам, автору…",value:filter.q,oninput:e=>{filter.q=e.target.value;drawCards()}}),
     h("select",{onchange:e=>{filter.cat=e.target.value;drawCards()}},h("option",{value:""},"Все категории"),CATEGORIES.map(c=>h("option",{value:c,selected:filter.cat===c},c))),
     h("button",{class:"btn",onclick:()=>{filter.fav=!filter.fav;render()}},filter.fav?"★ Избранное":"☆ Избранное"),
-    h("button",{class:"btn primary",onclick:()=>go({name:"form",id:null})},"＋ Добавить рецепт")));
+    h("button",{class:"btn primary",onclick:()=>scanIn.click()},"📸 Добавить по фото"),
+    h("button",{class:"btn",onclick:()=>go({name:"form",id:null})},"＋ Вручную")));
   app.append(h("div",{id:"cards"}));
   drawCards();
   const restoreIn=h("input",{type:"file",accept:".json,application/json",style:"display:none",onchange:e=>{const f=e.target.files[0];e.target.value="";if(f)restoreBackup(f)}});
@@ -304,9 +306,83 @@ function renderDetail(){
     }},"🗑 Удалить")));
   app.append(p);
 }
+/* ---------- add recipe from photo (Gemini via Firebase AI Logic) ---------- */
+const AI_MODELS=["gemini-3.5-flash","gemini-3.1-flash-lite","gemini-2.5-flash"];
+const AI_PROMPT=`You help a family keep their recipes. Look at the attached photo(s) and fill in a recipe card. Write ALL text values in Russian.
+Case 1 - the photo shows a written, printed or handwritten recipe (a page, card, notebook, screenshot): transcribe it faithfully. Do not invent anything that is not on the photo.
+Case 2 - the photo shows a prepared dish or a food product, with no recipe text: identify the dish and propose a typical recipe with realistic ingredients (with amounts) and steps. In "notes" say that the recipe was drafted by AI from the photo and should be checked.
+If several photos are given, they are parts of one recipe (or one dish).
+Reply with ONLY one JSON object, no markdown, with exactly these keys:
+{"kind":"text" or "dish",
+ "title":"name of the dish",
+ "category":"one of: ${CATEGORIES.join(" | ")}",
+ "time":"total time like 1 ч 30 мин, or empty string",
+ "servings":"number of servings as text, or empty string",
+ "ingredients":["one ingredient per item, like 'Свёкла — 2 шт.'"],
+ "steps":["one cooking step per item, without numbering"],
+ "notes":"extra remarks, tips or empty string",
+ "author":"name of the author only if it is written on the photo, otherwise empty string"}`;
+function parseAiJson(t){
+  t=String(t||"").replace(/```(?:json)?/gi,"");
+  const a=t.indexOf("{"),b=t.lastIndexOf("}");
+  if(a<0||b<a)throw new Error("no json");
+  return JSON.parse(t.slice(a,b+1));
+}
+const asText=v=>Array.isArray(v)?v.map(x=>String(x).trim()).filter(Boolean).join("\n"):String(v==null?"":v).trim();
+async function analyzePhotos(files){
+  const AI=await import(B+"firebase-ai.js");
+  const ai=AI.getAI(fb.fapp,{backend:new AI.GoogleAIBackend()});
+  const parts=[];
+  for(const f of files.slice(0,4)){
+    const url=await shrink(f,1600,.8);
+    parts.push({inlineData:{data:url.split(",")[1],mimeType:"image/jpeg"}});
+  }
+  let lastErr;
+  for(const name of AI_MODELS){
+    try{
+      const model=AI.getGenerativeModel(ai,{model:name,generationConfig:{responseMimeType:"application/json"}});
+      const res=await model.generateContent([AI_PROMPT,...parts]);
+      return parseAiJson(res.response.text());
+    }catch(e){lastErr=e;console.warn("AI model failed",name,e)}
+  }
+  throw lastErr;
+}
+async function scanPhotos(files){
+  const shade=h("div",{style:"position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:20;display:flex;align-items:center;justify-content:center;padding:20px"},
+    h("div",{class:"panel",style:"text-align:center;max-width:340px"},h("h2",null,"🔍 Читаю рецепт…"),h("p",null,"Это займёт 10–30 секунд. Не закрывайте приложение.")));
+  document.body.append(shade);
+  try{
+    const ai=await analyzePhotos(files);
+    const cat=CATEGORIES.includes(ai.category)?ai.category:"Другое";
+    const photos=[];let size=0;
+    for(const f of files.slice(0,MAX_PHOTOS)){
+      const data=await shrink(f,800,.65);
+      if(size+data.length>MAX_BYTES)break;
+      size+=data.length;photos.push({data});
+    }
+    const draft={id:uid(),title:asText(ai.title),category:cat,author:asText(ai.author),time:asText(ai.time),servings:asText(ai.servings),
+      ingredients:asText(ai.ingredients),steps:asText(ai.steps),notes:asText(ai.notes),photos,fav:false};
+    const banner=ai.kind==="dish"
+      ?"Рецепт составлен ИИ по фото блюда — состав и шаги приблизительные. Проверьте и поправьте перед сохранением."
+      :"Рецепт распознан по фото. Проверьте текст и поправьте ошибки перед сохранением.";
+    shade.remove();
+    go({name:"form",id:null,draft,banner});
+  }catch(e){
+    shade.remove();
+    console.error(e);
+    const msg=String(e&&(e.message||e.code)||e);
+    let why="Не удалось распознать фото. Попробуйте сделать снимок чётче и ближе.";
+    if(/403|permission|not been used|disabled|API has not|api-not-enabled|PERMISSION/i.test(msg))why="ИИ ещё не включён для проекта (см. инструкцию: AI Logic в Firebase).";
+    else if(/App Check|appcheck|app-check/i.test(msg))why="Включена защита App Check — отключите её для Firebase AI Logic (см. инструкцию).";
+    else if(/quota|429|RESOURCE_EXHAUSTED|rate/i.test(msg))why="Превышен бесплатный лимит ИИ. Попробуйте позже.";
+    else if(/network|fetch|Failed to fetch/i.test(msg))why="Нет интернета.";
+    toast(why);
+  }
+}
+
 function renderForm(){
   const old=view.id?recipes.find(x=>x.id===view.id):null;
-  const r=old?JSON.parse(JSON.stringify(old)):{id:uid(),title:"",category:"Вторые блюда",author:"",time:"",servings:"",ingredients:"",steps:"",notes:"",photos:[],fav:false};
+  const r=old?JSON.parse(JSON.stringify(old)):view.draft?JSON.parse(JSON.stringify(view.draft)):{id:uid(),title:"",category:"Вторые блюда",author:"",time:"",servings:"",ingredients:"",steps:"",notes:"",photos:[],fav:false};
   r.photos=r.photos||[];
   const inp=(k,ph)=>h("input",{type:"text",value:r[k]||"",placeholder:ph||"",oninput:e=>{r[k]=e.target.value}});
   const ta=(k,ph,rows)=>h("textarea",{placeholder:ph,rows:rows||6,oninput:e=>{r[k]=e.target.value}},r[k]||"");
@@ -343,6 +419,7 @@ function renderForm(){
   }},"💾 Сохранить");
   app.append(h("div",{class:"panel"},
     h("h2",null,old?"Редактирование рецепта":"Новый рецепт"),
+    view.banner?h("div",{class:"note"},"✨ "+view.banner):null,
     h("label",null,"Название *"),titleIn,
     h("div",{class:"row3"},
       h("div",null,h("label",null,"Категория"),h("select",{onchange:e=>{r.category=e.target.value}},CATEGORIES.map(c=>h("option",{value:c,selected:r.category===c},c)))),
