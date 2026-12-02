@@ -214,6 +214,47 @@ function renderList(){
     h("button",{class:"btn primary",onclick:()=>go({name:"form",id:null})},"＋ Добавить рецепт")));
   app.append(h("div",{id:"cards"}));
   drawCards();
+  const restoreIn=h("input",{type:"file",accept:".json,application/json",style:"display:none",onchange:e=>{const f=e.target.files[0];e.target.value="";if(f)restoreBackup(f)}});
+  app.append(h("div",{class:"note",style:"margin-top:24px"},
+    h("b",null,"Резервная копия. "),
+    "Сохраните файл и положите его в папку на Google Диске (например, «Резервные копии рецептов»). Делайте это время от времени.",
+    h("div",{class:"actions"},
+      h("button",{class:"btn",onclick:makeBackup},"💾 Скачать резервную копию"),
+      h("button",{class:"btn",onclick:()=>restoreIn.click()},"⬆️ Восстановить из копии"),
+      restoreIn)));
+}
+async function makeBackup(){
+  if(!loaded||!recipes.length){toast("Пока нечего сохранять");return}
+  const d=new Date(),pad=n=>String(n).padStart(2,"0");
+  const name="recipes-backup-"+d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate())+".json";
+  const json=JSON.stringify({app:"family-recipes",version:1,exportedAt:d.toISOString(),recipes},null,1);
+  const file=new File([json],name,{type:"application/json"});
+  try{
+    if(navigator.canShare&&navigator.canShare({files:[file]})){
+      await navigator.share({files:[file],title:"Резервная копия рецептов"});
+      toast("Выберите «Диск», чтобы сохранить копию");return;
+    }
+  }catch(e){if(e&&e.name==="AbortError")return}
+  const url=URL.createObjectURL(file);
+  const a=h("a",{href:url,download:name});
+  document.body.append(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),5000);
+  toast("Файл сохранён: "+name+". Загрузите его на Google Диск");
+}
+async function restoreBackup(file){
+  let data;
+  try{data=JSON.parse(await file.text())}catch(e){toast("Не удалось прочитать файл");return}
+  const list=data&&data.app==="family-recipes"&&Array.isArray(data.recipes)?data.recipes:null;
+  if(!list){toast("Это не файл резервной копии рецептов");return}
+  if(!await confirmDlg("Восстановить рецептов из копии: "+list.length+"? Рецепты, которые уже есть в книге, будут заменены версиями из файла."))return;
+  let n=0;
+  for(const r of list){
+    if(!r||typeof r.id!=="string"||!/^[A-Za-z0-9_-]{1,60}$/.test(r.id))continue;
+    const body=Object.assign({},r);delete body.id;
+    fb.F.setDoc(fb.F.doc(fb.db,"recipes",r.id),body).catch(e=>toast("Ошибка: "+(e.code||e.message)));
+    n++;
+  }
+  toast("Восстановлено рецептов: "+n);
 }
 function drawCards(){
   const box=document.getElementById("cards");if(!box)return;
