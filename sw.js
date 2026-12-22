@@ -1,6 +1,6 @@
 // Простой service worker: приложение открывается и без интернета.
-const CACHE = "family-recipes-v3";
-const SHELL = ["./", "./index.html", "./firebase-config.js", "./manifest.webmanifest", "./recipebook-icon-192.png", "./recipebook-icon-512.png", "./recipebook-icon-maskable.png", "./recipebook-apple-touch.png"];
+const CACHE = "family-recipes-v4";
+const SHELL = ["./", "./index.html", "./firebase-config.js", "./i18n.js", "./manifest.webmanifest", "./recipebook-icon-192.png", "./recipebook-icon-512.png", "./recipebook-icon-maskable.png", "./recipebook-apple-touch.png"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
