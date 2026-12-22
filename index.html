@@ -156,22 +156,133 @@ async function startFirebase(){
   Au.onAuthStateChanged(auth,u=>{
     user=u;
     document.getElementById("logout").hidden=!u;
-    if(unsub){unsub();unsub=null}
-    recipes=[];loaded=false;view={name:"list"};
-    if(!u){renderLogin();return}
-    render();
-    unsub=F.onSnapshot(F.collection(db,"recipes"),snap=>{
-      recipes=snap.docs.map(d=>Object.assign({id:d.id},d.data()));
-      loaded=true;
-      if(view.name==="list")render();
-      else if(view.name==="detail"){recipes.some(x=>x.id===view.id)?render():go({name:"list"})}
-    },err=>{
-      loaded=true;
-      app.replaceChildren(h("div",{class:"panel"},h("h2",null,"Нет доступа"),
-        h("p",null,"Этот аккаунт не допущен к семейной книге рецептов. Попросите владельца добавить вас (см. README, шаг 4)."),
-        h("p",{class:"meta"},String(err.code||err))));
-    });
+    startSession(u);
   });
+}
+
+/* ---------- family membership & invites ---------- */
+let sessionId=0,myRole=null,joinError="",loginMode="in",pendingMem=null;
+function getPending(){try{return localStorage.getItem("pendingJoin")||pendingMem}catch(e){return pendingMem}}
+function setPending(c){pendingMem=c;try{localStorage.setItem("pendingJoin",c)}catch(e){}}
+function clearPending(){pendingMem=null;try{localStorage.removeItem("pendingJoin")}catch(e){}}
+function capturePending(){
+  const m=location.hash.match(/join=([A-Za-z0-9]{10,64})/);
+  if(m){setPending(m[1]);try{history.replaceState(null,"",location.pathname+location.search)}catch(e){}}
+}
+const emailOf=u=>String(u.email||"").toLowerCase();
+async function ensureMembership(u){
+  const F=fb.F,mref=F.doc(fb.db,"members",u.uid);
+  try{const s=await F.getDoc(mref);if(s.exists()){myRole=s.data().role||"member";clearPending();return true}}catch(e){}
+  const code=getPending();
+  if(code){
+    try{await F.setDoc(mref,{email:emailOf(u),role:"member",joinedAt:Date.now(),code});clearPending();myRole="member";return true}
+    catch(e){joinError="Не удалось вступить по приглашению: оно выдано на другой адрес почты, устарело или отозвано."}
+  }
+  // first start for the original family accounts: record them as owners (the rules allow this only for them)
+  try{await F.setDoc(mref,{email:emailOf(u),role:"owner",joinedAt:Date.now()});myRole="owner";return true}catch(e){}
+  return false;
+}
+async function startSession(u){
+  const id=++sessionId;
+  if(unsub){unsub();unsub=null}
+  recipes=[];loaded=false;view={name:"list"};myRole=null;joinError="";
+  if(!u){renderLogin();return}
+  render();
+  try{await Promise.race([ensureMembership(u),new Promise(r=>setTimeout(r,6000))])}catch(e){}
+  if(id!==sessionId)return;
+  const F=fb.F;
+  unsub=F.onSnapshot(F.collection(fb.db,"recipes"),snap=>{
+    recipes=snap.docs.map(d=>Object.assign({id:d.id},d.data()));
+    loaded=true;
+    if(view.name==="list")render();
+    else if(view.name==="detail"){recipes.some(x=>x.id===view.id)?render():go({name:"list"})}
+  },err=>{
+    loaded=true;
+    renderNoAccess();
+  });
+}
+function renderNoAccess(){
+  app.replaceChildren();
+  const inp=h("input",{type:"text",placeholder:"Вставьте ссылку-приглашение или код",value:getPending()?"":""});
+  const err=h("div",{class:"err"},joinError);
+  app.append(h("div",{class:"panel login"},
+    h("h2",null,"Нет доступа"),
+    h("p",null,"Вашей почты ("+(user?user.email:"")+") нет в семейной книге рецептов. Чтобы вступить, попросите владельца отправить вам приглашение и откройте ссылку из него — или вставьте её ниже."),
+    inp,
+    h("div",{class:"actions"},h("button",{class:"btn primary",onclick:()=>{
+      const t=inp.value.trim();
+      const m=t.match(/join=([A-Za-z0-9]{10,64})/)||t.match(/^([A-Za-z0-9]{10,64})$/);
+      if(!m){err.textContent="Не похоже на приглашение. Скопируйте ссылку целиком.";return}
+      setPending(m[1]);startSession(user);
+    }},"Вступить"),h("button",{class:"btn",onclick:()=>fb.Au.signOut(fb.auth)},"Выйти")),
+    err));
+}
+const randCode=()=>{const a=new Uint8Array(20);crypto.getRandomValues(a);const c="ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";return[...a].map(x=>c[x%c.length]).join("")};
+const inviteLink=code=>location.origin+location.pathname+"#join="+code;
+const withTimeout=(p,ms)=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error("timeout")),ms))]);
+function renderFamily(){
+  app.append(h("button",{class:"btn",onclick:()=>go({name:"list"})},"← Ко всем рецептам"));
+  const box=h("div",{class:"panel"},h("h2",null,"👨‍👩‍👧 Семья"),h("div",{class:"meta"},"Загрузка…"));
+  app.append(box);
+  loadFamily(box);
+}
+async function loadFamily(box){
+  const F=fb.F,db=fb.db;
+  let members=[],invites=[];
+  try{
+    if(!myRole){try{const s=await F.getDoc(F.doc(db,"members",user.uid));if(s.exists())myRole=s.data().role}catch(e){}}
+    const ms=await withTimeout(F.getDocs(F.collection(db,"members")),10000);
+    members=ms.docs.map(d=>Object.assign({uid:d.id},d.data()));
+    if(myRole==="owner"){const is=await withTimeout(F.getDocs(F.collection(db,"invites")),10000);invites=is.docs.map(d=>Object.assign({code:d.id},d.data()))}
+  }catch(e){box.replaceChildren(h("h2",null,"👨‍👩‍👧 Семья"),h("p",null,"Не удалось загрузить список. Проверьте интернет и попробуйте снова."));return}
+  const owner=myRole==="owner";
+  const reload=()=>loadFamily(box);
+  const out=[h("h2",null,"👨‍👩‍👧 Семья"),h("h3",null,"Участники")];
+  members.sort((a,b)=>(a.email||"").localeCompare(b.email||"")).forEach(m=>{
+    out.push(h("div",{style:"display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px dashed var(--line)"},
+      h("div",null,m.email||m.uid,h("span",{class:"tag",style:"margin-left:8px"},m.role==="owner"?"владелец":"участник"),m.uid===user.uid?h("span",{class:"meta"}," (вы)"):null),
+      owner&&m.role!=="owner"?h("button",{class:"btn danger",onclick:async()=>{
+        if(!await confirmDlg("Убрать "+(m.email||"участника")+" из семьи? Он больше не увидит рецепты."))return;
+        try{
+          await withTimeout(F.deleteDoc(F.doc(db,"members",m.uid)),10000);
+          for(const i of invites)if(i.email===(m.email||"").toLowerCase())await F.deleteDoc(F.doc(db,"invites",i.code));
+          toast("Участник убран");reload();
+        }catch(e){toast("Не удалось убрать участника")}
+      }},"Убрать"):null));
+  });
+  if(!owner){
+    out.push(h("div",{class:"note",style:"margin-top:16px"},"Приглашать новых людей могут только владельцы."));
+  }else{
+    const em=h("input",{type:"email",placeholder:"Электронная почта человека"});
+    const addBtn=h("button",{class:"btn primary",onclick:async()=>{
+      const v=em.value.trim().toLowerCase();
+      if(!/^\S+@\S+\.\S+$/.test(v)){toast("Введите адрес почты");return}
+      addBtn.disabled=true;
+      try{
+        await withTimeout(F.setDoc(F.doc(db,"invites",randCode()),{email:v,createdBy:user.uid,createdAt:Date.now(),expiresAt:Date.now()+7*864e5}),10000);
+        toast("Приглашение создано");reload();
+      }catch(e){addBtn.disabled=false;toast("Не удалось создать приглашение (нужен интернет)")}
+    }},"Создать приглашение");
+    out.push(h("h3",{style:"margin-top:24px"},"Пригласить человека"),
+      h("p",{class:"meta"},"Введите его почту — получите ссылку. Отправьте её человеку. Он создаст аккаунт с этой же почтой и попадёт в семью. Ссылка действует 7 дней."),
+      em,h("div",{class:"actions"},addBtn));
+    if(invites.length){
+      out.push(h("h3",{style:"margin-top:24px"},"Ожидают вступления"));
+      invites.sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).forEach(i=>{
+        const link=inviteLink(i.code),expired=(i.expiresAt||0)<Date.now();
+        const body="Приглашаю тебя в нашу семейную книгу рецептов! Открой ссылку, создай аккаунт с этой почтой ("+i.email+") и придумай пароль:\n"+link;
+        out.push(h("div",{style:"padding:10px 0;border-bottom:1px dashed var(--line)"},
+          h("div",null,i.email,expired?h("span",{class:"tag",style:"margin-left:8px"},"истекло"):null),
+          h("div",{class:"actions",style:"margin-top:6px"},
+            expired?null:h("button",{class:"btn",onclick:async()=>{try{await navigator.clipboard.writeText(link);toast("Ссылка скопирована")}catch(e){toast("Не удалось скопировать")}}},"📋 Копировать ссылку"),
+            expired?null:h("a",{class:"btn",style:"text-decoration:none",href:"mailto:"+encodeURIComponent(i.email)+"?subject="+encodeURIComponent("Приглашение в семейную книгу рецептов")+"&body="+encodeURIComponent(body)},"✉️ Отправить по почте"),
+            h("button",{class:"btn danger",onclick:async()=>{
+              try{await withTimeout(F.deleteDoc(F.doc(db,"invites",i.code)),10000);toast("Приглашение отозвано");reload()}catch(e){toast("Не удалось отозвать")}
+            }},"Отозвать"))));
+      });
+    }
+  }
+  box.replaceChildren(...out);
 }
 function saveRecipe(r){
   r.updatedAt=Date.now();
@@ -188,19 +299,30 @@ function removeRecipe(r){
 /* ---------- views ---------- */
 function renderLogin(){
   app.replaceChildren();
+  const up=loginMode==="up";
   const email=h("input",{type:"email",autocomplete:"username",placeholder:"Электронная почта"});
-  const pass=h("input",{type:"password",autocomplete:"current-password",placeholder:"Пароль"});
+  const pass=h("input",{type:"password",autocomplete:up?"new-password":"current-password",placeholder:up?"Придумайте пароль (не короче 6 знаков)":"Пароль"});
   const err=h("div",{class:"err"});
-  const btn=h("button",{class:"btn primary",type:"submit"},"Войти");
+  const btn=h("button",{class:"btn primary",type:"submit"},up?"Создать аккаунт":"Войти");
+  const m={"auth/invalid-credential":"Неверная почта или пароль","auth/invalid-email":"Неверный адрес почты","auth/too-many-requests":"Слишком много попыток, попробуйте позже","auth/network-request-failed":"Нет подключения к интернету","auth/email-already-in-use":"Эта почта уже зарегистрирована — нажмите «Войти»","auth/weak-password":"Пароль слишком простой (минимум 6 знаков)","auth/missing-password":"Введите пароль"};
   const form=h("form",{class:"panel login",onsubmit:async e=>{
     e.preventDefault();err.textContent="";btn.disabled=true;
-    try{await fb.Au.signInWithEmailAndPassword(fb.auth,email.value.trim(),pass.value)}
-    catch(ex){
-      const m={"auth/invalid-credential":"Неверная почта или пароль","auth/invalid-email":"Неверный адрес почты","auth/too-many-requests":"Слишком много попыток, попробуйте позже","auth/network-request-failed":"Нет подключения к интернету"};
-      err.textContent=m[ex.code]||("Не удалось войти: "+(ex.code||ex.message));
-    }
+    try{
+      if(up)await fb.Au.createUserWithEmailAndPassword(fb.auth,email.value.trim(),pass.value);
+      else await fb.Au.signInWithEmailAndPassword(fb.auth,email.value.trim(),pass.value);
+    }catch(ex){err.textContent=m[ex.code]||("Не удалось войти: "+(ex.code||ex.message))}
     btn.disabled=false;
-  }},h("h2",null,"Вход для семьи"),h("label",null,"Почта"),email,h("label",null,"Пароль"),pass,h("div",{class:"actions"},btn),err);
+  }},
+    h("h2",null,up?"Создать аккаунт":"Вход для семьи"),
+    getPending()?h("div",{class:"note"},"Вас пригласили в семейную книгу рецептов. Войдите или создайте аккаунт с той почтой, на которую пришло приглашение."):null,
+    h("label",null,"Почта"),email,h("label",null,"Пароль"),pass,
+    h("div",{class:"actions"},btn,
+      h("button",{class:"btn",type:"button",onclick:()=>{loginMode=up?"in":"up";renderLogin()}},up?"У меня уже есть аккаунт":"Создать аккаунт"),
+      up?null:h("button",{class:"btn",type:"button",onclick:async()=>{
+        if(!email.value.trim()){err.textContent="Введите почту выше, затем нажмите «Забыли пароль?»";return}
+        try{await fb.Au.sendPasswordResetEmail(fb.auth,email.value.trim());toast("Письмо для смены пароля отправлено")}catch(ex){err.textContent=m[ex.code]||"Не удалось отправить письмо"}
+      }},"Забыли пароль?")),
+    err);
   app.append(form);
 }
 function render(){
@@ -208,6 +330,7 @@ function render(){
   app.replaceChildren();
   if(view.name==="list")renderList();
   else if(view.name==="detail")renderDetail();
+  else if(view.name==="family")renderFamily();
   else renderForm();
 }
 function go(v){view=v;render();window.scrollTo(0,0)}
@@ -219,7 +342,8 @@ function renderList(){
     h("select",{onchange:e=>{filter.cat=e.target.value;drawCards()}},h("option",{value:""},"Все категории"),CATEGORIES.map(c=>h("option",{value:c,selected:filter.cat===c},c))),
     h("button",{class:"btn",onclick:()=>{filter.fav=!filter.fav;render()}},filter.fav?"★ Избранное":"☆ Избранное"),
     h("button",{class:"btn primary",onclick:()=>scanIn.click()},"📸 Добавить по фото"),
-    h("button",{class:"btn",onclick:()=>go({name:"form",id:null})},"＋ Вручную")));
+    h("button",{class:"btn",onclick:()=>go({name:"form",id:null})},"＋ Вручную"),
+    h("button",{class:"btn",onclick:()=>go({name:"family"})},"👨‍👩‍👧 Семья")));
   app.append(h("div",{id:"cards"}));
   drawCards();
   const restoreIn=h("input",{type:"file",accept:".json,application/json",style:"display:none",onchange:e=>{const f=e.target.files[0];e.target.value="";if(f)restoreBackup(f)}});
@@ -443,6 +567,7 @@ function renderForm(){
 }
 
 if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
+capturePending();
 startFirebase().catch(e=>{app.replaceChildren(h("div",{class:"panel"},h("h2",null,"Ошибка запуска"),h("p",null,"Не удалось загрузить приложение. Проверьте интернет и обновите страницу."),h("p",{class:"meta"},String(e&&e.message||e))))});
 </script>
 </body>
