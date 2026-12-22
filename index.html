@@ -19,6 +19,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 header{padding:calc(22px + env(safe-area-inset-top)) 20px 10px;text-align:center;position:relative}
 header h1{margin:0;font-size:clamp(24px,5vw,38px);color:var(--accent)}
 header p{margin:4px 0 0;color:var(--muted);font-style:italic}
+#lang{position:absolute;left:12px;top:calc(10px + env(safe-area-inset-top));width:auto;max-width:42vw;font-size:13px;padding:5px 8px}
 #logout{position:absolute;right:12px;top:calc(10px + env(safe-area-inset-top));font-size:13px;padding:5px 10px}
 main{max-width:1000px;margin:0 auto;padding:0 16px 60px}
 .bar{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}
@@ -70,19 +71,36 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 <body>
 <header>
   <h1>🍲 My Family Recipe Book</h1>
-  <p>Рецепты, которые хочется передавать из поколения в поколение</p>
-  <button class="btn" id="logout" hidden>Выйти</button>
+  <select id="lang" aria-label="Language"></select>
+  <p id="tagline"></p>
+  <button class="btn" id="logout" hidden></button>
 </header>
 <main id="app"></main>
-<dialog id="confirm"><p id="confirmText"></p><div class="actions"><button class="btn danger" id="confirmYes">Да, удалить</button><button class="btn" id="confirmNo">Отмена</button></div></dialog>
+<dialog id="confirm"><p id="confirmText"></p><div class="actions"><button class="btn danger" id="confirmYes"></button><button class="btn" id="confirmNo"></button></div></dialog>
 <dialog id="lightbox"><img alt=""></dialog>
 
 <script type="module">
 import {firebaseConfig} from "./firebase-config.js";
+import {LANGS,AI_LANG_NAME,DICT} from "./i18n.js";
+
+/* ---------- language ---------- */
+function pickLang(){
+  try{const s=localStorage.getItem("lang");if(s&&DICT[s])return s}catch(e){}
+  for(const l of(navigator.languages||[navigator.language])){const c=String(l||"").slice(0,2).toLowerCase();if(DICT[c])return c}
+  return "en";
+}
+let lang=pickLang();
+const t=(k,v)=>{
+  let s=(DICT[lang]&&DICT[lang][k])??DICT.en[k]??k;
+  if(v)for(const x in v)s=s.split("{"+x+"}").join(v[x]);
+  return s;
+};
+const catLabel=c=>{const i=CATEGORIES.indexOf(c);return i<0?c:((DICT[lang]&&DICT[lang].cats)||DICT.en.cats)[i]};
 
 const V="12.17.0",B="https://www.gstatic.com/firebasejs/"+V+"/";
 const CATEGORIES=["Первые блюда","Вторые блюда","Салаты","Закуски","Выпечка","Десерты","Напитки","Заготовки","Другое"];
 const EMOJI={"Первые блюда":"🍜","Вторые блюда":"🍛","Салаты":"🥗","Закуски":"🧀","Выпечка":"🥧","Десерты":"🍰","Напитки":"🫖","Заготовки":"🥒","Другое":"🍽️"};
+let noAccess=false;
 const MAX_PHOTOS=5, MAX_BYTES=850000;
 const RECAPTCHA_SITE_KEY="6Lc1Nk4uAAAAAHvWxnzQmo-hy7mTDsuYqj7GGUVE";
 const app=document.getElementById("app");
@@ -101,7 +119,35 @@ function h(tag,attrs,...kids){
   for(const c of kids.flat()){if(c==null||c===false)continue;e.append(c.nodeType?c:document.createTextNode(String(c)))}
   return e;
 }
-function toast(t){const d=h("div",{class:"toast"},t);document.body.append(d);setTimeout(()=>d.remove(),3000)}
+function toast(m){const d=h("div",{class:"toast"},m);document.body.append(d);setTimeout(()=>d.remove(),3000)}
+function applyStatic(){
+  document.documentElement.lang=lang;
+  document.getElementById("tagline").textContent=t("tagline");
+  document.getElementById("logout").textContent=t("logout");
+  document.getElementById("confirmYes").textContent=t("confirmYes");
+  document.getElementById("confirmNo").textContent=t("confirmNo");
+  const sel=document.getElementById("lang");
+  sel.setAttribute("aria-label",t("language"));sel.title=t("language");
+  if(!sel.options.length)LANGS.forEach(([c,n])=>sel.append(h("option",{value:c},n)));
+  sel.value=lang;
+}
+function setLang(c){
+  if(!DICT[c])return;
+  lang=c;try{localStorage.setItem("lang",c)}catch(e){}
+  applyStatic();
+  rerender();
+}
+function rerender(){
+  if(!fb)return;
+  if(!user){
+    const e=app.querySelector("input[type=email]"),p=app.querySelector("input[type=password]"),ev=e?e.value:"",pv=p?p.value:"";
+    renderLogin();
+    const e2=app.querySelector("input[type=email]"),p2=app.querySelector("input[type=password]");
+    if(e2)e2.value=ev;if(p2)p2.value=pv;
+  }
+  else if(noAccess)renderNoAccess();
+  else render();
+}
 function confirmDlg(text){
   return new Promise(res=>{
     const d=document.getElementById("confirm");
@@ -138,8 +184,7 @@ const photosSize=r=>(r.photos||[]).reduce((n,p)=>n+p.data.length,0);
 /* ---------- firebase ---------- */
 async function startFirebase(){
   if(!firebaseConfig||!firebaseConfig.apiKey||firebaseConfig.apiKey.startsWith("ВСТАВЬТЕ")||firebaseConfig.apiKey.startsWith("PASTE")){
-    app.replaceChildren(h("div",{class:"panel"},h("h2",null,"Нужна настройка"),
-      h("p",null,"Файл firebase-config.js ещё не заполнен. Откройте инструкцию README.md (шаг 2) и вставьте туда настройки вашего проекта Firebase.")));
+    app.replaceChildren(h("div",{class:"panel"},h("h2",null,t("setupTitle")),h("p",null,t("setupText"))));
     return;
   }
   const [A,Au,F]=await Promise.all([import(B+"firebase-app.js"),import(B+"firebase-auth.js"),import(B+"firebase-firestore.js")]);
@@ -148,7 +193,7 @@ async function startFirebase(){
   try{
     const AC=await import(B+"firebase-app-check.js");
     AC.initializeAppCheck(fapp,{provider:new AC.ReCaptchaEnterpriseProvider(RECAPTCHA_SITE_KEY),isTokenAutoRefreshEnabled:true});
-  }catch(e){console.warn("App Check не запустился",e)}
+  }catch(e){console.warn("App Check did not start",e)}
   const auth=Au.getAuth(fapp);
   const db=F.initializeFirestore(fapp,{localCache:F.persistentLocalCache({tabManager:F.persistentMultipleTabManager()})});
   fb={A,Au,F,auth,db,fapp};
@@ -181,7 +226,7 @@ async function ensureMembership(u){
   const code=getPending();
   if(code){
     try{await F.setDoc(mref,{email:emailOf(u),role:"member",joinedAt:Date.now(),code});clearPending();myRole="member";return true}
-    catch(e){joinError="Не удалось вступить по приглашению: оно выдано на другой адрес почты, устарело или отозвано."}
+    catch(e){joinError="joinFail"}
   }
   // first start for the original family accounts: record them as owners (the rules allow this only for them)
   try{await F.setDoc(mref,{email:emailOf(u),role:"owner",joinedAt:Date.now()});myRole="owner";return true}catch(e){}
@@ -190,7 +235,7 @@ async function ensureMembership(u){
 async function startSession(u){
   const id=++sessionId;
   if(unsub){unsub();unsub=null}
-  recipes=[];loaded=false;view={name:"list"};myRole=null;joinError="";
+  recipes=[];loaded=false;view={name:"list"};myRole=null;joinError="";noAccess=false;
   if(!u){renderLogin();return}
   render();
   try{await Promise.race([ensureMembership(u),new Promise(r=>setTimeout(r,6000))])}catch(e){}
@@ -207,27 +252,28 @@ async function startSession(u){
   });
 }
 function renderNoAccess(){
+  noAccess=true;
   app.replaceChildren();
-  const inp=h("input",{type:"text",placeholder:"Вставьте ссылку-приглашение или код",value:getPending()?"":""});
-  const err=h("div",{class:"err"},joinError);
+  const inp=h("input",{type:"text",placeholder:t("invitePh")});
+  const err=h("div",{class:"err"},joinError?t(joinError):"");
   app.append(h("div",{class:"panel login"},
-    h("h2",null,"Нет доступа"),
-    h("p",null,"Вашей почты ("+(user?user.email:"")+") нет в семейной книге рецептов. Чтобы вступить, попросите владельца отправить вам приглашение и откройте ссылку из него — или вставьте её ниже."),
+    h("h2",null,t("noAccessTitle")),
+    h("p",null,t("noAccessText",{email:user?user.email:""})),
     inp,
     h("div",{class:"actions"},h("button",{class:"btn primary",onclick:()=>{
-      const t=inp.value.trim();
-      const m=t.match(/join=([A-Za-z0-9]{10,64})/)||t.match(/^([A-Za-z0-9]{10,64})$/);
-      if(!m){err.textContent="Не похоже на приглашение. Скопируйте ссылку целиком.";return}
+      const raw=inp.value.trim();
+      const m=raw.match(/join=([A-Za-z0-9]{10,64})/)||raw.match(/^([A-Za-z0-9]{10,64})$/);
+      if(!m){err.textContent=t("inviteBad");return}
       setPending(m[1]);startSession(user);
-    }},"Вступить"),h("button",{class:"btn",onclick:()=>fb.Au.signOut(fb.auth)},"Выйти")),
+    }},t("join")),h("button",{class:"btn",onclick:()=>fb.Au.signOut(fb.auth)},t("logout"))),
     err));
 }
 const randCode=()=>{const a=new Uint8Array(20);crypto.getRandomValues(a);const c="ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";return[...a].map(x=>c[x%c.length]).join("")};
 const inviteLink=code=>location.origin+location.pathname+"#join="+code;
 const withTimeout=(p,ms)=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error("timeout")),ms))]);
 function renderFamily(){
-  app.append(h("button",{class:"btn",onclick:()=>go({name:"list"})},"← Ко всем рецептам"));
-  const box=h("div",{class:"panel"},h("h2",null,"👨‍👩‍👧 Семья"),h("div",{class:"meta"},"Загрузка…"));
+  app.append(h("button",{class:"btn",onclick:()=>go({name:"list"})},t("back")));
+  const box=h("div",{class:"panel"},h("h2",null,"👨‍👩‍👧 "+t("family")),h("div",{class:"meta"},t("loading")));
   app.append(box);
   loadFamily(box);
 }
@@ -246,51 +292,51 @@ async function loadFamily(box){
       }
     }
     if(myRole==="owner"){const is=await withTimeout(F.getDocs(F.collection(db,"invites")),10000);invites=is.docs.map(d=>Object.assign({code:d.id},d.data()))}
-  }catch(e){box.replaceChildren(h("h2",null,"👨‍👩‍👧 Семья"),h("p",null,"Не удалось загрузить список. Проверьте интернет и попробуйте снова."));return}
+  }catch(e){box.replaceChildren(h("h2",null,"👨‍👩‍👧 "+t("family")),h("p",null,t("familyLoadFail")));return}
   const owner=myRole==="owner";
   const reload=()=>loadFamily(box);
-  const out=[h("h2",null,"👨‍👩‍👧 Семья"),h("h3",null,"Участники")];
+  const out=[h("h2",null,"👨‍👩‍👧 "+t("family")),h("h3",null,t("members"))];
   members.sort((a,b)=>(a.email||"").localeCompare(b.email||"")).forEach(m=>{
     out.push(h("div",{style:"display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px dashed var(--line)"},
-      h("div",null,m.email||m.uid,h("span",{class:"tag",style:"margin-left:8px"},m.role==="owner"?"владелец":"участник"),m.uid===user.uid?h("span",{class:"meta"}," (вы)"):null),
+      h("div",null,m.email||m.uid,h("span",{class:"tag",style:"margin-left:8px"},m.role==="owner"?t("owner"):t("member")),m.uid===user.uid?h("span",{class:"meta"},t("you")):null),
       owner&&m.role!=="owner"?h("button",{class:"btn danger",onclick:async()=>{
-        if(!await confirmDlg("Убрать "+(m.email||"участника")+" из семьи? Он больше не увидит рецепты."))return;
+        if(!await confirmDlg(t("removeConfirm",{who:m.email||t("thisMember")})))return;
         try{
           await withTimeout(F.deleteDoc(F.doc(db,"members",m.uid)),10000);
           for(const i of invites)if(i.email===(m.email||"").toLowerCase())await F.deleteDoc(F.doc(db,"invites",i.code));
-          toast("Участник убран");reload();
-        }catch(e){toast("Не удалось убрать участника")}
-      }},"Убрать"):null));
+          toast(t("memberRemoved"));reload();
+        }catch(e){toast(t("removeFail"))}
+      }},t("remove")):null));
   });
   if(!owner){
-    out.push(h("div",{class:"note",style:"margin-top:16px"},"Приглашать новых людей могут только владельцы."));
+    out.push(h("div",{class:"note",style:"margin-top:16px"},t("onlyOwners")));
   }else{
-    const em=h("input",{type:"email",placeholder:"Электронная почта человека"});
+    const em=h("input",{type:"email",placeholder:t("emailPh")});
     const addBtn=h("button",{class:"btn primary",onclick:async()=>{
       const v=em.value.trim().toLowerCase();
-      if(!/^\S+@\S+\.\S+$/.test(v)){toast("Введите адрес почты");return}
+      if(!/^\S+@\S+\.\S+$/.test(v)){toast(t("enterEmail"));return}
       addBtn.disabled=true;
       try{
         await withTimeout(F.setDoc(F.doc(db,"invites",randCode()),{email:v,createdBy:user.uid,createdAt:Date.now(),expiresAt:Date.now()+7*864e5}),10000);
-        toast("Приглашение создано");reload();
-      }catch(e){addBtn.disabled=false;toast("Не удалось создать приглашение (нужен интернет)")}
-    }},"Создать приглашение");
-    out.push(h("h3",{style:"margin-top:24px"},"Пригласить человека"),
-      h("p",{class:"meta"},"Введите его почту — получите ссылку. Отправьте её человеку. Он создаст аккаунт с этой же почтой и попадёт в семью. Ссылка действует 7 дней."),
+        toast(t("inviteCreated"));reload();
+      }catch(e){addBtn.disabled=false;toast(t("inviteFail"))}
+    }},t("createInvite"));
+    out.push(h("h3",{style:"margin-top:24px"},t("inviteTitle")),
+      h("p",{class:"meta"},t("inviteHelp")),
       em,h("div",{class:"actions"},addBtn));
     if(invites.length){
-      out.push(h("h3",{style:"margin-top:24px"},"Ожидают вступления"));
+      out.push(h("h3",{style:"margin-top:24px"},t("pending")));
       invites.sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).forEach(i=>{
         const link=inviteLink(i.code),expired=(i.expiresAt||0)<Date.now();
-        const body="Приглашаю тебя в нашу семейную книгу рецептов! Открой ссылку, создай аккаунт с этой почтой ("+i.email+") и придумай пароль:\n"+link;
+        const body=t("mailBody",{email:i.email,link});
         out.push(h("div",{style:"padding:10px 0;border-bottom:1px dashed var(--line)"},
-          h("div",null,i.email,expired?h("span",{class:"tag",style:"margin-left:8px"},"истекло"):null),
+          h("div",null,i.email,expired?h("span",{class:"tag",style:"margin-left:8px"},t("expired")):null),
           h("div",{class:"actions",style:"margin-top:6px"},
-            expired?null:h("button",{class:"btn",onclick:async()=>{try{await navigator.clipboard.writeText(link);toast("Ссылка скопирована")}catch(e){toast("Не удалось скопировать")}}},"📋 Копировать ссылку"),
-            expired?null:h("a",{class:"btn",style:"text-decoration:none",href:"mailto:"+encodeURIComponent(i.email)+"?subject="+encodeURIComponent("Приглашение в семейную книгу рецептов")+"&body="+encodeURIComponent(body)},"✉️ Отправить по почте"),
+            expired?null:h("button",{class:"btn",onclick:async()=>{try{await navigator.clipboard.writeText(link);toast(t("linkCopied"))}catch(e){toast(t("copyFail"))}}},t("copyLink")),
+            expired?null:h("a",{class:"btn",style:"text-decoration:none",href:"mailto:"+encodeURIComponent(i.email)+"?subject="+encodeURIComponent(t("mailSubject"))+"&body="+encodeURIComponent(body)},t("sendMail")),
             h("button",{class:"btn danger",onclick:async()=>{
-              try{await withTimeout(F.deleteDoc(F.doc(db,"invites",i.code)),10000);toast("Приглашение отозвано");reload()}catch(e){toast("Не удалось отозвать")}
-            }},"Отозвать"))));
+              try{await withTimeout(F.deleteDoc(F.doc(db,"invites",i.code)),10000);toast(t("revoked"));reload()}catch(e){toast(t("revokeFail"))}
+            }},t("revoke")))));
       });
     }
   }
@@ -301,39 +347,39 @@ function saveRecipe(r){
   const i=recipes.findIndex(x=>x.id===r.id);
   if(i>=0)recipes[i]=r;else recipes.push(r);
   const body=Object.assign({},r);delete body.id;
-  fb.F.setDoc(fb.F.doc(fb.db,"recipes",r.id),body).catch(e=>toast("Не удалось сохранить: "+(e.code||e.message)));
+  fb.F.setDoc(fb.F.doc(fb.db,"recipes",r.id),body).catch(e=>toast(t("saveFail",{e:e.code||e.message})));
 }
 function removeRecipe(r){
   recipes=recipes.filter(x=>x.id!==r.id);
-  fb.F.deleteDoc(fb.F.doc(fb.db,"recipes",r.id)).catch(e=>toast("Не удалось удалить: "+(e.code||e.message)));
+  fb.F.deleteDoc(fb.F.doc(fb.db,"recipes",r.id)).catch(e=>toast(t("deleteFail",{e:e.code||e.message})));
 }
 
 /* ---------- views ---------- */
 function renderLogin(){
   app.replaceChildren();
   const up=loginMode==="up";
-  const email=h("input",{type:"email",autocomplete:"username",placeholder:"Электронная почта"});
-  const pass=h("input",{type:"password",autocomplete:up?"new-password":"current-password",placeholder:up?"Придумайте пароль (не короче 6 знаков)":"Пароль"});
+  const email=h("input",{type:"email",autocomplete:"username",placeholder:t("loginEmail")});
+  const pass=h("input",{type:"password",autocomplete:up?"new-password":"current-password",placeholder:up?t("passNew"):t("loginPass")});
   const err=h("div",{class:"err"});
-  const btn=h("button",{class:"btn primary",type:"submit"},up?"Создать аккаунт":"Войти");
-  const m={"auth/invalid-credential":"Неверная почта или пароль","auth/invalid-email":"Неверный адрес почты","auth/too-many-requests":"Слишком много попыток, попробуйте позже","auth/network-request-failed":"Нет подключения к интернету","auth/email-already-in-use":"Эта почта уже зарегистрирована — нажмите «Войти»","auth/weak-password":"Пароль слишком простой (минимум 6 знаков)","auth/missing-password":"Введите пароль"};
+  const btn=h("button",{class:"btn primary",type:"submit"},up?t("createAccount"):t("signIn"));
+  const m={"auth/invalid-credential":t("authInvalid"),"auth/invalid-email":t("authBadEmail"),"auth/too-many-requests":t("authMany"),"auth/network-request-failed":t("authNet"),"auth/email-already-in-use":t("authInUse"),"auth/weak-password":t("authWeak"),"auth/missing-password":t("authNoPass")};
   const form=h("form",{class:"panel login",onsubmit:async e=>{
     e.preventDefault();err.textContent="";btn.disabled=true;
     try{
       if(up)await fb.Au.createUserWithEmailAndPassword(fb.auth,email.value.trim(),pass.value);
       else await fb.Au.signInWithEmailAndPassword(fb.auth,email.value.trim(),pass.value);
-    }catch(ex){err.textContent=m[ex.code]||("Не удалось войти: "+(ex.code||ex.message))}
+    }catch(ex){err.textContent=m[ex.code]||t("signInFail",{e:ex.code||ex.message})}
     btn.disabled=false;
   }},
-    h("h2",null,up?"Создать аккаунт":"Вход для семьи"),
-    getPending()?h("div",{class:"note"},"Вас пригласили в семейную книгу рецептов. Войдите или создайте аккаунт с той почтой, на которую пришло приглашение."):null,
-    h("label",null,"Почта"),email,h("label",null,"Пароль"),pass,
+    h("h2",null,up?t("createAccount"):t("loginTitle")),
+    getPending()?h("div",{class:"note"},t("invitedNote")):null,
+    h("label",null,t("loginEmail")),email,h("label",null,t("loginPass")),pass,
     h("div",{class:"actions"},btn,
-      h("button",{class:"btn",type:"button",onclick:()=>{loginMode=up?"in":"up";renderLogin()}},up?"У меня уже есть аккаунт":"Создать аккаунт"),
+      h("button",{class:"btn",type:"button",onclick:()=>{loginMode=up?"in":"up";renderLogin()}},up?t("haveAccount"):t("createAccount")),
       up?null:h("button",{class:"btn",type:"button",onclick:async()=>{
-        if(!email.value.trim()){err.textContent="Введите почту выше, затем нажмите «Забыли пароль?»";return}
-        try{await fb.Au.sendPasswordResetEmail(fb.auth,email.value.trim());toast("Письмо для смены пароля отправлено")}catch(ex){err.textContent=m[ex.code]||"Не удалось отправить письмо"}
-      }},"Забыли пароль?")),
+        if(!email.value.trim()){err.textContent=t("enterEmailFirst");return}
+        try{await fb.Au.sendPasswordResetEmail(fb.auth,email.value.trim());toast(t("resetSent"))}catch(ex){err.textContent=m[ex.code]||t("resetFail")}
+      }},t("forgot"))),
     err);
   app.append(form);
 }
@@ -350,75 +396,75 @@ function go(v){view=v;render();window.scrollTo(0,0)}
 function renderList(){
   const scanIn=h("input",{type:"file",accept:"image/*",multiple:true,style:"display:none",onchange:e=>{const fs=[...e.target.files];e.target.value="";if(fs.length)scanPhotos(fs)}});
   app.append(h("div",{class:"bar"},scanIn,
-    h("input",{type:"search",placeholder:"🔍 Поиск по названию, ингредиентам, автору…",value:filter.q,oninput:e=>{filter.q=e.target.value;drawCards()}}),
-    h("select",{onchange:e=>{filter.cat=e.target.value;drawCards()}},h("option",{value:""},"Все категории"),CATEGORIES.map(c=>h("option",{value:c,selected:filter.cat===c},c))),
-    h("button",{class:"btn",onclick:()=>{filter.fav=!filter.fav;render()}},filter.fav?"★ Избранное":"☆ Избранное"),
-    h("button",{class:"btn primary",onclick:()=>scanIn.click()},"📸 Добавить по фото"),
-    h("button",{class:"btn",onclick:()=>go({name:"form",id:null})},"＋ Вручную"),
-    h("button",{class:"btn",onclick:()=>go({name:"family"})},"👨‍👩‍👧 Семья")));
+    h("input",{type:"search",placeholder:t("searchPh"),value:filter.q,oninput:e=>{filter.q=e.target.value;drawCards()}}),
+    h("select",{onchange:e=>{filter.cat=e.target.value;drawCards()}},h("option",{value:""},t("allCats")),CATEGORIES.map(c=>h("option",{value:c,selected:filter.cat===c},catLabel(c)))),
+    h("button",{class:"btn",onclick:()=>{filter.fav=!filter.fav;render()}},(filter.fav?"★ ":"☆ ")+t("favorites")),
+    h("button",{class:"btn primary",onclick:()=>scanIn.click()},t("addPhoto")),
+    h("button",{class:"btn",onclick:()=>go({name:"form",id:null})},t("addManual")),
+    h("button",{class:"btn",onclick:()=>go({name:"family"})},"👨‍👩‍👧 "+t("family"))));
   app.append(h("div",{id:"cards"}));
   drawCards();
   const restoreIn=h("input",{type:"file",accept:".json,application/json",style:"display:none",onchange:e=>{const f=e.target.files[0];e.target.value="";if(f)restoreBackup(f)}});
   app.append(h("div",{class:"note",style:"margin-top:24px"},
-    h("b",null,"Резервная копия. "),
-    "Сохраните файл и положите его в папку на Google Диске (например, «Резервные копии рецептов»). Делайте это время от времени.",
+    h("b",null,t("backupLead")),
+    t("backupText"),
     h("div",{class:"actions"},
-      h("button",{class:"btn",onclick:makeBackup},"💾 Скачать резервную копию"),
-      h("button",{class:"btn",onclick:()=>restoreIn.click()},"⬆️ Восстановить из копии"),
+      h("button",{class:"btn",onclick:makeBackup},t("backupBtn")),
+      h("button",{class:"btn",onclick:()=>restoreIn.click()},t("restoreBtn")),
       restoreIn)));
 }
 async function makeBackup(){
-  if(!loaded||!recipes.length){toast("Пока нечего сохранять");return}
+  if(!loaded||!recipes.length){toast(t("nothingToSave"));return}
   const d=new Date(),pad=n=>String(n).padStart(2,"0");
   const name="recipes-backup-"+d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate())+".json";
   const json=JSON.stringify({app:"family-recipes",version:1,exportedAt:d.toISOString(),recipes},null,1);
   const file=new File([json],name,{type:"application/json"});
   try{
     if(navigator.canShare&&navigator.canShare({files:[file]})){
-      await navigator.share({files:[file],title:"Резервная копия рецептов"});
-      toast("Выберите «Диск», чтобы сохранить копию");return;
+      await navigator.share({files:[file],title:t("shareTitle")});
+      toast(t("chooseDrive"));return;
     }
   }catch(e){if(e&&e.name==="AbortError")return}
   const url=URL.createObjectURL(file);
   const a=h("a",{href:url,download:name});
   document.body.append(a);a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),5000);
-  toast("Файл сохранён: "+name+". Загрузите его на Google Диск");
+  toast(t("fileSaved",{name}));
 }
 async function restoreBackup(file){
   let data;
-  try{data=JSON.parse(await file.text())}catch(e){toast("Не удалось прочитать файл");return}
+  try{data=JSON.parse(await file.text())}catch(e){toast(t("readFail"));return}
   const list=data&&data.app==="family-recipes"&&Array.isArray(data.recipes)?data.recipes:null;
-  if(!list){toast("Это не файл резервной копии рецептов");return}
-  if(!await confirmDlg("Восстановить рецептов из копии: "+list.length+"? Рецепты, которые уже есть в книге, будут заменены версиями из файла."))return;
+  if(!list){toast(t("notBackup"));return}
+  if(!await confirmDlg(t("restoreConfirm",{n:list.length})))return;
   let n=0;
   for(const r of list){
     if(!r||typeof r.id!=="string"||!/^[A-Za-z0-9_-]{1,60}$/.test(r.id))continue;
     const body=Object.assign({},r);delete body.id;
-    fb.F.setDoc(fb.F.doc(fb.db,"recipes",r.id),body).catch(e=>toast("Ошибка: "+(e.code||e.message)));
+    fb.F.setDoc(fb.F.doc(fb.db,"recipes",r.id),body).catch(e=>toast(t("errorPrefix",{e:e.code||e.message})));
     n++;
   }
-  toast("Восстановлено рецептов: "+n);
+  toast(t("restored",{n}));
 }
 function drawCards(){
   const box=document.getElementById("cards");if(!box)return;
   box.replaceChildren();
-  if(!loaded){box.append(h("div",{class:"empty"},"Загрузка…"));return}
+  if(!loaded){box.append(h("div",{class:"empty"},t("loading")));return}
   const q=filter.q.trim().toLowerCase();
   const list=recipes.filter(r=>{
     if(filter.cat&&r.category!==filter.cat)return false;
     if(filter.fav&&!r.fav)return false;
     return !q||[r.title,r.ingredients,r.author,r.notes,r.steps].join(" ").toLowerCase().includes(q);
-  }).sort((a,b)=>(a.title||"").localeCompare(b.title||"","ru"));
-  if(!list.length){box.append(h("div",{class:"empty"},recipes.length?"Ничего не найдено.":"В книге пока нет рецептов. Добавьте первый — например, бабушкин борщ! 🍲"));return}
+  }).sort((a,b)=>(a.title||"").localeCompare(b.title||"",lang));
+  if(!list.length){box.append(h("div",{class:"empty"},recipes.length?t("nothingFound"):t("noRecipes")));return}
   const g=h("div",{class:"grid"});
   list.forEach(r=>{
     const p=(r.photos||[])[0];
     g.append(h("div",{class:"card",onclick:()=>go({name:"detail",id:r.id})},
       h("div",{class:"ph"},p?h("img",{src:photoUrl(p),alt:r.title||"",loading:"lazy"}):(EMOJI[r.category]||"🍽️")),
-      h("div",{class:"tx"},h("h3",null,(r.fav?"★ ":"")+(r.title||"Без названия")),
-        h("div",null,r.category?h("span",{class:"tag"},r.category):null,r.time?h("span",{class:"meta"},"⏱ "+r.time):null),
-        r.author?h("div",{class:"meta"},"Рецепт от: "+r.author):null)));
+      h("div",{class:"tx"},h("h3",null,(r.fav?"★ ":"")+(r.title||t("untitled"))),
+        h("div",null,r.category?h("span",{class:"tag"},catLabel(r.category)):null,r.time?h("span",{class:"meta"},"⏱ "+r.time):null),
+        r.author?h("div",{class:"meta"},t("recipeBy",{a:r.author})):null)));
   });
   box.append(g);
 }
@@ -426,41 +472,42 @@ function renderDetail(){
   const r=recipes.find(x=>x.id===view.id);
   if(!r){go({name:"list"});return}
   const lines=s=>(s||"").split("\n").map(x=>x.trim()).filter(Boolean);
-  app.append(h("button",{class:"btn",onclick:()=>go({name:"list"})},"← Ко всем рецептам"));
+  app.append(h("button",{class:"btn",onclick:()=>go({name:"list"})},t("back")));
   const p=h("div",{class:"panel"});
   p.append(h("div",{style:"display:flex;justify-content:space-between;align-items:start;gap:10px"},
-    h("h2",{style:"margin-bottom:4px"},r.title||"Без названия"),
-    h("button",{class:"fav",title:"В избранное",onclick:()=>{r.fav=!r.fav;saveRecipe(r);render()}},r.fav?"★":"☆")));
-  p.append(h("div",{class:"meta"},r.category?h("span",{class:"tag"},r.category):null,r.time?h("span",{class:"tag"},"⏱ "+r.time):null,r.servings?h("span",{class:"tag"},"🍽 Порций: "+r.servings):null));
-  if(r.author)p.append(h("div",{class:"meta"},"Рецепт от: "+r.author));
+    h("h2",{style:"margin-bottom:4px"},r.title||t("untitled")),
+    h("button",{class:"fav",title:t("favTitle"),onclick:()=>{r.fav=!r.fav;saveRecipe(r);render()}},r.fav?"★":"☆")));
+  p.append(h("div",{class:"meta"},r.category?h("span",{class:"tag"},catLabel(r.category)):null,r.time?h("span",{class:"tag"},"⏱ "+r.time):null,r.servings?h("span",{class:"tag"},t("servingsTag",{n:r.servings})):null));
+  if(r.author)p.append(h("div",{class:"meta"},t("recipeBy",{a:r.author})));
   if((r.photos||[]).length)p.append(h("div",{class:"gallery"},r.photos.map(ph=>h("img",{src:photoUrl(ph),alt:r.title||"",onclick:()=>lightbox(photoUrl(ph))}))));
-  if(lines(r.ingredients).length)p.append(h("h3",null,"Ингредиенты"),h("ul",{class:"ing"},lines(r.ingredients).map(l=>h("li",null,l))));
-  if(lines(r.steps).length)p.append(h("h3",null,"Приготовление"),h("ol",{class:"steps"},lines(r.steps).map(l=>h("li",null,l.replace(/^\d+[.)]\s*/,"")))));
-  if(r.notes)p.append(h("h3",null,"Заметки и семейные секреты"),h("div",{class:"pre"},r.notes));
+  if(lines(r.ingredients).length)p.append(h("h3",null,t("ingredientsH")),h("ul",{class:"ing"},lines(r.ingredients).map(l=>h("li",null,l))));
+  if(lines(r.steps).length)p.append(h("h3",null,t("stepsH")),h("ol",{class:"steps"},lines(r.steps).map(l=>h("li",null,l.replace(/^\d+[.)]\s*/,"")))));
+  if(r.notes)p.append(h("h3",null,t("notesH")),h("div",{class:"pre"},r.notes));
   p.append(h("div",{class:"actions"},
-    h("button",{class:"btn primary",onclick:()=>go({name:"form",id:r.id})},"✏️ Редактировать"),
+    h("button",{class:"btn primary",onclick:()=>go({name:"form",id:r.id})},t("edit")),
     h("button",{class:"btn",onclick:async()=>{
-      const txt=[r.title,"",r.ingredients?"Ингредиенты:\n"+r.ingredients:"",r.steps?"\nПриготовление:\n"+r.steps:"",r.notes?"\nЗаметки:\n"+r.notes:""].join("\n").trim();
-      try{await navigator.clipboard.writeText(txt);toast("Рецепт скопирован")}catch(e){toast("Не удалось скопировать")}
-    }},"📋 Копировать текст"),
+      const txt=[r.title,"",r.ingredients?t("txtIngredients")+"\n"+r.ingredients:"",r.steps?"\n"+t("txtSteps")+"\n"+r.steps:"",r.notes?"\n"+t("txtNotes")+"\n"+r.notes:""].join("\n").trim();
+      try{await navigator.clipboard.writeText(txt);toast(t("recipeCopied"))}catch(e){toast(t("copyFail"))}
+    }},t("copyText")),
     h("button",{class:"btn danger",onclick:async()=>{
-      if(await confirmDlg("Удалить рецепт «"+(r.title||"Без названия")+"»? Это действие нельзя отменить.")){removeRecipe(r);toast("Рецепт удалён");go({name:"list"})}
-    }},"🗑 Удалить")));
+      if(await confirmDlg(t("deleteConfirm",{t:r.title||t("untitled")}))){removeRecipe(r);toast(t("deleted"));go({name:"list"})}
+    }},t("del"))));
   app.append(p);
 }
 /* ---------- add recipe from photo (Gemini via Firebase AI Logic) ---------- */
 const AI_MODELS=["gemini-3.5-flash","gemini-3.1-flash-lite","gemini-2.5-flash"];
-const AI_PROMPT=`You help a family keep their recipes. Look at the attached photo(s) and fill in a recipe card. Write ALL text values in Russian.
-Case 1 - the photo shows a written, printed or handwritten recipe (a page, card, notebook, screenshot): transcribe it faithfully. Do not invent anything that is not on the photo.
+const AI_CAT_EN=["First courses and soups","Main dishes","Salads","Appetizers","Baking and pastries","Desserts","Drinks","Preserves and pickles","Other"];
+const aiPrompt=()=>`You help a family keep their recipes. Look at the attached photo(s) and fill in a recipe card. Write ALL text values (title, ingredients, steps, notes, time) in ${AI_LANG_NAME[lang]}.
+Case 1 - the photo shows a written, printed or handwritten recipe (a page, card, notebook, screenshot): transcribe it faithfully and translate it into ${AI_LANG_NAME[lang]} if it is in another language. Do not invent anything that is not on the photo.
 Case 2 - the photo shows a prepared dish or a food product, with no recipe text: identify the dish and propose a typical recipe with realistic ingredients (with amounts) and steps. In "notes" say that the recipe was drafted by AI from the photo and should be checked.
 If several photos are given, they are parts of one recipe (or one dish).
 Reply with ONLY one JSON object, no markdown, with exactly these keys:
 {"kind":"text" or "dish",
  "title":"name of the dish",
- "category":"one of: ${CATEGORIES.join(" | ")}",
- "time":"total time like 1 ч 30 мин, or empty string",
+ "category":"exactly one of: ${AI_CAT_EN.join(" | ")}",
+ "time":"total time like 1 h 30 min, or empty string",
  "servings":"number of servings as text, or empty string",
- "ingredients":["one ingredient per item, like 'Свёкла — 2 шт.'"],
+ "ingredients":["one ingredient per item, with the amount"],
  "steps":["one cooking step per item, without numbering"],
  "notes":"extra remarks, tips or empty string",
  "author":"name of the author only if it is written on the photo, otherwise empty string"}`;
@@ -483,7 +530,7 @@ async function analyzePhotos(files){
   for(const name of AI_MODELS){
     try{
       const model=AI.getGenerativeModel(ai,{model:name,generationConfig:{responseMimeType:"application/json"}});
-      const res=await model.generateContent([AI_PROMPT,...parts]);
+      const res=await model.generateContent([aiPrompt(),...parts]);
       return parseAiJson(res.response.text());
     }catch(e){lastErr=e;console.warn("AI model failed",name,e)}
   }
@@ -491,11 +538,11 @@ async function analyzePhotos(files){
 }
 async function scanPhotos(files){
   const shade=h("div",{style:"position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:20;display:flex;align-items:center;justify-content:center;padding:20px"},
-    h("div",{class:"panel",style:"text-align:center;max-width:340px"},h("h2",null,"🔍 Читаю рецепт…"),h("p",null,"Это займёт 10–30 секунд. Не закрывайте приложение.")));
+    h("div",{class:"panel",style:"text-align:center;max-width:340px"},h("h2",null,t("reading")),h("p",null,t("readingSub"))));
   document.body.append(shade);
   try{
     const ai=await analyzePhotos(files);
-    const cat=CATEGORIES.includes(ai.category)?ai.category:"Другое";
+    const ci=AI_CAT_EN.indexOf(String(ai.category||"").trim()),cat=ci>=0?CATEGORIES[ci]:(CATEGORIES.includes(ai.category)?ai.category:"Другое");
     const photos=[];let size=0;
     for(const f of files.slice(0,MAX_PHOTOS)){
       const data=await shrink(f,800,.65);
@@ -505,82 +552,83 @@ async function scanPhotos(files){
     const draft={id:uid(),title:asText(ai.title),category:cat,author:asText(ai.author),time:asText(ai.time),servings:asText(ai.servings),
       ingredients:asText(ai.ingredients),steps:asText(ai.steps),notes:asText(ai.notes),photos,fav:false};
     const banner=ai.kind==="dish"
-      ?"Рецепт составлен ИИ по фото блюда — состав и шаги приблизительные. Проверьте и поправьте перед сохранением."
-      :"Рецепт распознан по фото. Проверьте текст и поправьте ошибки перед сохранением.";
+      ?t("bannerDish"):t("bannerText");
     shade.remove();
     go({name:"form",id:null,draft,banner});
   }catch(e){
     shade.remove();
     console.error(e);
     const msg=String(e&&(e.message||e.code)||e);
-    let why="Не удалось распознать фото. Попробуйте сделать снимок чётче и ближе.";
-    if(/403|permission|not been used|disabled|API has not|api-not-enabled|PERMISSION/i.test(msg))why="ИИ ещё не включён для проекта (см. инструкцию: AI Logic в Firebase).";
-    else if(/App Check|appcheck|app-check/i.test(msg))why="Включена защита App Check — отключите её для Firebase AI Logic (см. инструкцию).";
-    else if(/quota|429|RESOURCE_EXHAUSTED|rate/i.test(msg))why="Превышен бесплатный лимит ИИ. Попробуйте позже.";
-    else if(/network|fetch|Failed to fetch/i.test(msg))why="Нет интернета.";
+    let why=t("whyDefault");
+    if(/403|permission|not been used|disabled|API has not|api-not-enabled|PERMISSION/i.test(msg))why=t("whyNoAI");
+    else if(/App Check|appcheck|app-check/i.test(msg))why=t("whyAppCheck");
+    else if(/quota|429|RESOURCE_EXHAUSTED|rate/i.test(msg))why=t("whyQuota");
+    else if(/network|fetch|Failed to fetch/i.test(msg))why=t("whyNet");
     toast(why);
   }
 }
 
 function renderForm(){
   const old=view.id?recipes.find(x=>x.id===view.id):null;
-  const r=old?JSON.parse(JSON.stringify(old)):view.draft?JSON.parse(JSON.stringify(view.draft)):{id:uid(),title:"",category:"Вторые блюда",author:"",time:"",servings:"",ingredients:"",steps:"",notes:"",photos:[],fav:false};
-  r.photos=r.photos||[];
+  const r=view.cur?view.cur:old?JSON.parse(JSON.stringify(old)):view.draft?JSON.parse(JSON.stringify(view.draft)):{id:uid(),title:"",category:"Вторые блюда",author:"",time:"",servings:"",ingredients:"",steps:"",notes:"",photos:[],fav:false};
+  r.photos=r.photos||[];view.cur=r;
   const inp=(k,ph)=>h("input",{type:"text",value:r[k]||"",placeholder:ph||"",oninput:e=>{r[k]=e.target.value}});
   const ta=(k,ph,rows)=>h("textarea",{placeholder:ph,rows:rows||6,oninput:e=>{r[k]=e.target.value}},r[k]||"");
   const thumbs=h("div",{class:"thumbs"});
-  const drawThumbs=()=>{thumbs.replaceChildren();r.photos.forEach((ph,i)=>thumbs.append(h("div",{class:"thumb"},h("img",{src:photoUrl(ph),alt:""}),h("button",{type:"button",title:"Убрать фото",onclick:()=>{r.photos.splice(i,1);drawThumbs()}},"×"))))};
+  const drawThumbs=()=>{thumbs.replaceChildren();r.photos.forEach((ph,i)=>thumbs.append(h("div",{class:"thumb"},h("img",{src:photoUrl(ph),alt:""}),h("button",{type:"button",title:t("removePhoto"),onclick:()=>{r.photos.splice(i,1);drawThumbs()}},"×"))))};
   drawThumbs();
   const status=h("div",{class:"meta"});
   const fileIn=h("input",{type:"file",accept:"image/*",multiple:true,style:"display:none",onchange:async e=>{
     const files=[...e.target.files];e.target.value="";
     for(let i=0;i<files.length;i++){
-      if(r.photos.length>=MAX_PHOTOS){toast("Не больше "+MAX_PHOTOS+" фото на рецепт");break}
-      status.textContent="Обработка фото "+(i+1)+" из "+files.length+"…";
+      if(r.photos.length>=MAX_PHOTOS){toast(t("maxPhotos",{n:MAX_PHOTOS}));break}
+      status.textContent=t("processing",{i:i+1,n:files.length});
       try{
         let data=await shrink(files[i],1000,.72);
         if(photosSize(r)+data.length>MAX_BYTES)data=await shrink(files[i],700,.6);
-        if(photosSize(r)+data.length>MAX_BYTES){toast("Слишком много фото в одном рецепте");continue}
+        if(photosSize(r)+data.length>MAX_BYTES){toast(t("tooMany"));continue}
         r.photos.push({data});drawThumbs();
-      }catch(err){toast("Не удалось обработать «"+files[i].name+"»")}
+      }catch(err){toast(t("procFail",{f:files[i].name}))}
     }
     status.textContent="";
   }});
-  const titleIn=inp("title","Например: Бабушкин борщ");
-  const stepsTa=ta("steps","Каждый шаг с новой строки",8);
+  const titleIn=inp("title",t("titlePh"));
+  const stepsTa=ta("steps",t("stepsPh"),8);
   const txtIn=h("input",{type:"file",accept:".txt,.md,text/plain",style:"display:none",onchange:async e=>{
     const f=e.target.files[0];e.target.value="";if(!f)return;
     const text=await f.text();
     r.steps=(r.steps?r.steps+"\n":"")+text.trim();stepsTa.value=r.steps;
     if(!r.title){r.title=f.name.replace(/\.[^.]+$/,"");titleIn.value=r.title}
-    toast("Текст из файла добавлен в «Приготовление»");
+    toast(t("txtAdded"));
   }});
   const saveBtn=h("button",{class:"btn primary",type:"button",onclick:()=>{
-    if(!r.title.trim()){toast("Укажите название рецепта");titleIn.focus();return}
-    saveRecipe(r);toast("Рецепт сохранён");go({name:"detail",id:r.id});
-  }},"💾 Сохранить");
+    if(!r.title.trim()){toast(t("needTitle"));titleIn.focus();return}
+    saveRecipe(r);toast(t("saved"));go({name:"detail",id:r.id});
+  }},t("save"));
   app.append(h("div",{class:"panel"},
-    h("h2",null,old?"Редактирование рецепта":"Новый рецепт"),
+    h("h2",null,old?t("editTitle"):t("newTitle")),
     view.banner?h("div",{class:"note"},"✨ "+view.banner):null,
-    h("label",null,"Название *"),titleIn,
+    h("label",null,t("nameLbl")),titleIn,
     h("div",{class:"row3"},
-      h("div",null,h("label",null,"Категория"),h("select",{onchange:e=>{r.category=e.target.value}},CATEGORIES.map(c=>h("option",{value:c,selected:r.category===c},c)))),
-      h("div",null,h("label",null,"Время"),inp("time","1 ч 30 мин")),
-      h("div",null,h("label",null,"Порций"),inp("servings","6"))),
-    h("label",null,"Чей рецепт? (бабушка, мама, тётя Лена…)"),inp("author","Бабушка Нина"),
-    h("label",null,"Ингредиенты (каждый с новой строки)"),ta("ingredients","Свёкла — 2 шт.\nКартофель — 4 шт.\n…",7),
-    h("label",null,"Приготовление"),stepsTa,
-    h("div",{class:"actions",style:"margin-top:6px"},h("button",{class:"btn",type:"button",onclick:()=>txtIn.click()},"📄 Загрузить текст из файла (.txt)"),txtIn),
-    h("label",null,"Заметки и семейные секреты"),ta("notes","Что добавляла бабушка, как подавать, на какой праздник готовили…",3),
-    h("label",null,"Фотографии (до "+MAX_PHOTOS+")"),
-    h("div",{class:"actions",style:"margin-top:0"},h("button",{class:"btn",type:"button",onclick:()=>fileIn.click()},"📷 Добавить фото"),fileIn),
+      h("div",null,h("label",null,t("catLbl")),h("select",{onchange:e=>{r.category=e.target.value}},CATEGORIES.map(c=>h("option",{value:c,selected:r.category===c},catLabel(c))))),
+      h("div",null,h("label",null,t("timeLbl")),inp("time",t("timePh"))),
+      h("div",null,h("label",null,t("servLbl")),inp("servings","6"))),
+    h("label",null,t("authLbl")),inp("author",t("authPh")),
+    h("label",null,t("ingLbl")),ta("ingredients",t("ingPh"),7),
+    h("label",null,t("stepsLbl")),stepsTa,
+    h("div",{class:"actions",style:"margin-top:6px"},h("button",{class:"btn",type:"button",onclick:()=>txtIn.click()},t("loadTxt")),txtIn),
+    h("label",null,t("notesLbl")),ta("notes",t("notesPh"),3),
+    h("label",null,t("photosLbl",{n:MAX_PHOTOS})),
+    h("div",{class:"actions",style:"margin-top:0"},h("button",{class:"btn",type:"button",onclick:()=>fileIn.click()},t("addPhotoBtn")),fileIn),
     status,thumbs,
-    h("div",{class:"actions"},saveBtn,h("button",{class:"btn",type:"button",onclick:()=>go(old?{name:"detail",id:old.id}:{name:"list"})},"Отмена"))));
+    h("div",{class:"actions"},saveBtn,h("button",{class:"btn",type:"button",onclick:()=>go(old?{name:"detail",id:old.id}:{name:"list"})},t("cancel")))));
 }
 
 if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
+applyStatic();
+document.getElementById("lang").onchange=e=>setLang(e.target.value);
 capturePending();
-startFirebase().catch(e=>{app.replaceChildren(h("div",{class:"panel"},h("h2",null,"Ошибка запуска"),h("p",null,"Не удалось загрузить приложение. Проверьте интернет и обновите страницу."),h("p",{class:"meta"},String(e&&e.message||e))))});
+startFirebase().catch(e=>{app.replaceChildren(h("div",{class:"panel"},h("h2",null,t("appFailTitle")),h("p",null,t("appFailText")),h("p",{class:"meta"},String(e&&e.message||e))))});
 </script>
 </body>
 </html>
