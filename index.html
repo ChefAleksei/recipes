@@ -84,6 +84,7 @@ const V="12.17.0",B="https://www.gstatic.com/firebasejs/"+V+"/";
 const CATEGORIES=["Первые блюда","Вторые блюда","Салаты","Закуски","Выпечка","Десерты","Напитки","Заготовки","Другое"];
 const EMOJI={"Первые блюда":"🍜","Вторые блюда":"🍛","Салаты":"🥗","Закуски":"🧀","Выпечка":"🥧","Десерты":"🍰","Напитки":"🫖","Заготовки":"🥒","Другое":"🍽️"};
 const MAX_PHOTOS=5, MAX_BYTES=850000;
+const RECAPTCHA_SITE_KEY="6Lc1Nk4uAAAAAHvWxnzQmo-hy7mTDsuYqj7GGUVE";
 const app=document.getElementById("app");
 let recipes=[],view={name:"list"},filter={q:"",cat:"",fav:false};
 let fb=null,user=null,loaded=false,unsub=null;
@@ -143,6 +144,11 @@ async function startFirebase(){
   }
   const [A,Au,F]=await Promise.all([import(B+"firebase-app.js"),import(B+"firebase-auth.js"),import(B+"firebase-firestore.js")]);
   const fapp=A.initializeApp(firebaseConfig);
+  // App Check (reCAPTCHA Enterprise): proves requests come from this app. The site key is public by design.
+  try{
+    const AC=await import(B+"firebase-app-check.js");
+    AC.initializeAppCheck(fapp,{provider:new AC.ReCaptchaEnterpriseProvider(RECAPTCHA_SITE_KEY),isTokenAutoRefreshEnabled:true});
+  }catch(e){console.warn("App Check не запустился",e)}
   const auth=Au.getAuth(fapp);
   const db=F.initializeFirestore(fapp,{localCache:F.persistentLocalCache({tabManager:F.persistentMultipleTabManager()})});
   fb={A,Au,F,auth,db,fapp};
