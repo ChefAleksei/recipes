@@ -169,6 +169,11 @@ function capturePending(){
   const m=location.hash.match(/join=([A-Za-z0-9]{10,64})/);
   if(m){setPending(m[1]);try{history.replaceState(null,"",location.pathname+location.search)}catch(e){}}
 }
+const LEGACY_MEMBERS=[
+  {uid:"rdz4Aq3td7V0StkFcAwC883FEVs1",email:"ale_bass@hotmail.com"},
+  {uid:"B8ewkNS7LMZ3au2eLnpfLWfcJHG2",email:"vikulinad@hotmail.com"},
+  {uid:"xoOntLPSRbh0W5ZoZHRMAjCcW683",email:"alebass80@gmail.com"}
+];
 const emailOf=u=>String(u.email||"").toLowerCase();
 async function ensureMembership(u){
   const F=fb.F,mref=F.doc(fb.db,"members",u.uid);
@@ -233,6 +238,13 @@ async function loadFamily(box){
     if(!myRole){try{const s=await F.getDoc(F.doc(db,"members",user.uid));if(s.exists())myRole=s.data().role}catch(e){}}
     const ms=await withTimeout(F.getDocs(F.collection(db,"members")),10000);
     members=ms.docs.map(d=>Object.assign({uid:d.id},d.data()));
+    if(myRole==="owner"){
+      // the original family accounts always have access: make sure they are in the list
+      const have=new Set(members.map(m=>m.uid));
+      for(const l of LEGACY_MEMBERS)if(!have.has(l.uid)){
+        try{await withTimeout(F.setDoc(F.doc(db,"members",l.uid),{email:l.email,role:"owner",joinedAt:Date.now()}),8000);members.push({uid:l.uid,email:l.email,role:"owner"})}catch(e){}
+      }
+    }
     if(myRole==="owner"){const is=await withTimeout(F.getDocs(F.collection(db,"invites")),10000);invites=is.docs.map(d=>Object.assign({code:d.id},d.data()))}
   }catch(e){box.replaceChildren(h("h2",null,"👨‍👩‍👧 Семья"),h("p",null,"Не удалось загрузить список. Проверьте интернет и попробуйте снова."));return}
   const owner=myRole==="owner";
